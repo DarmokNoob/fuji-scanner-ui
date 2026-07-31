@@ -1,0 +1,25 @@
+{
+  "id": "scan",
+  "label": "Scan button",
+  "description": "Physical Scan button on the ScanSnap. Duplex, 300 dpi, searchable PDF.",
+  "enabled": true,
+  "sensor": "--scan",
+  "requirePaper": true,
+  "debounceMs": 3000,
+  "request": {
+    "params": {
+      "source": "ADF Duplex",
+      "mode": "Lineart",
+      "resolution": 300,
+      "left": 0,
+      "top": 0,
+      "width": 215.8,
+      "height": 279.3,
+      "pageWidth": 215.8,
+      "pageHeight": 279.3
+    },
+    "filters": [],
+    "pipeline": "@:pipeline.ocr | PDF (JPG | @:pipeline.high-quality)",
+    "batch": "none"
+  }
+}

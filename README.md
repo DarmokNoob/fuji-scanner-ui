@@ -58,6 +58,66 @@ hardware — 4× the pixels means 4× the CPU, RAM, temp disk and transfer. Meas
 `convert` on a 300 dpi page takes 4.5 s, so a 50-sheet duplex stack at 600 dpi is roughly
 half an hour of ImageMagick. 300 is plenty for documents.
 
+## Button daemon
+
+`button-daemon/` polls the scanner's SANE sensors and fires a configured scan when the
+physical Scan button is pressed. It also serves a small JSON API so the UI can edit button
+profiles. No dependencies — Node stdlib only.
+
+```sh
+cd button-daemon && ./deploy.sh
+```
+
+### Why the polling is adaptive
+
+Two measurements pull in opposite directions:
+
+- **The button reads high for only ~150 ms.** Measured across 9 presses: 142, 144, 144,
+  147, 153, 154, 160, 165, 167 ms. The obvious 500 ms poll interval drops roughly two
+  presses in three — it would have looked like flaky hardware.
+- **Each sensor read costs ~0.097 s** because it spawns `scanimage`. Polling flat out
+  measured **32% of one ARMv6 core**, on a board that also runs the scan server and
+  ImageMagick.
+
+So the daemon samples flat out only when a press is genuinely imminent — paper loaded
+**and** the scanner awake — and at 1 s otherwise. Paper alone isn't sufficient: a stack
+left in the ADF overnight would otherwise burn a third of the CPU indefinitely. Idle cost
+measured at **7%**.
+
+### Profiles
+
+One JSON file per button in `profiles/`. Adding GPIO buttons later means adding files —
+the daemon enumerates the directory and the UI lists whatever it finds.
+
+```json
+{
+  "id": "scan",
+  "enabled": true,
+  "sensor": "--scan",
+  "requirePaper": true,
+  "debounceMs": 3000,
+  "request": { "params": { "source": "ADF Duplex", "resolution": 300, ... } }
+}
+```
+
+`deploy.sh` seeds missing profiles but never overwrites existing ones — they're user data
+edited through the settings UI.
+
+### API
+
+| | |
+|---|---|
+| `GET /api/status` | live sensor values, trigger counts, last result |
+| `GET /api/profiles` | all profiles |
+| `PUT /api/profiles/:id` | save one |
+| `POST /api/profiles/:id/test` | fire a trigger without touching the scanner |
+
+The test endpoint exists because debugging a hardware trigger otherwise requires being in
+the room.
+
+Gating on paper is policy, not a hardware limit — the button fires regardless of ADF state
+and even with the cover open. Scanning an empty ADF is pointless, so the gate stays.
+
 ## Known gaps vs the stock UI
 
 - No preview or crop-region selection (the expensive one)

@@ -1,0 +1,21 @@
+[Unit]
+Description=Scanner hardware button daemon
+After=network-online.target scanservjs.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+WorkingDirectory=/home/pi/scanner-buttons
+ExecStart=/usr/bin/node ./daemon.js
+Environment=PROFILE_DIR=/home/pi/scanner-buttons/profiles
+Restart=always
+RestartSec=5
+
+# Polls the scanner constantly while paper is loaded; keep it out of the way
+# of the scan server and ImageMagick on a single-core board.
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
