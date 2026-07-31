@@ -310,6 +310,25 @@ async function pollLoop() {
     }
   }
 
+  // Discard any latched press from before we started.
+  //
+  // The scanner records a press whether or not paper is loaded (observed three
+  // times with page-loaded=no) and holds it until something reads it. So a
+  // press made while this daemon was stopped survives indefinitely, and would
+  // otherwise fire the moment we start - scanning a document the user never
+  // asked to scan, possibly hours later. One priming read clears it.
+  try {
+    const stale = await readSensors(device);
+    const pressed = Object.entries(stale)
+      .filter(([k, v]) => v === true && ['scan', 'email'].includes(k))
+      .map(([k]) => k);
+    if (pressed.length) {
+      log(`discarded stale latched press: ${pressed.join(', ')}`);
+    }
+  } catch {
+    warn('could not prime sensors at startup; a stale press may fire on first poll');
+  }
+
   for (;;) {
     // Never touch the device while a scan is in flight. Polling during our own
     // trigger is what broke the first end-to-end test: trigger() set
