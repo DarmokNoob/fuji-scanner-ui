@@ -268,9 +268,26 @@ async function trigger(profile, why) {
     return result;
   } catch (e) {
     const ms = Date.now() - started;
-    state.errors++;
-    state.lastTrigger = { profile: profile.id, why, ok: false, ms, at: Date.now(), error: e.message };
-    warn(`scan failed after ${(ms / 1000).toFixed(1)}s: ${e.message}`);
+
+    // Exit 7 is SANE_STATUS_NO_DOCS - the feeder had nothing to grab. That is a
+    // benign non-event, not a fault: you pressed the button, there was nothing
+    // to scan, nothing happened. Counting it as an error makes a healthy system
+    // look broken.
+    //
+    // It can still reach here despite requirePaper, because the hopper sensor
+    // and the feed path disagree: page-loaded reads true for a sheet resting in
+    // the hopper that is not seated well enough to feed. Observed once in
+    // testing. The guard remains worth having - it catches the genuinely empty
+    // case - but it cannot be the only line of defence.
+    const noDocs = /exited with code: 7|out of documents/i.test(e.message);
+    if (noDocs) {
+      state.lastTrigger = { profile: profile.id, why, ok: true, noDocs: true, ms, at: Date.now() };
+      log(`nothing to scan - ADF empty or sheet not seated (${(ms / 1000).toFixed(1)}s)`);
+    } else {
+      state.errors++;
+      state.lastTrigger = { profile: profile.id, why, ok: false, ms, at: Date.now(), error: e.message };
+      warn(`scan failed after ${(ms / 1000).toFixed(1)}s: ${e.message}`);
+    }
   } finally {
     state.scanning = false;
   }
@@ -327,6 +344,12 @@ async function pollLoop() {
       // consumed it, so a `true` here IS exactly one press - never a level we
       // might count twice. That also means a held button fires once, which is
       // what the 5-second hold test showed: one high sample, not five.
+      //
+      // Note the latch also survives gaps in polling, which surprises people:
+      // press the button while the daemon is in its busy back-off, and the
+      // press fires on the next poll instead - potentially seconds later and
+      // after the ADF state has changed. Observed exactly this in testing: a
+      // press with no paper loaded fired only once paper was put back.
       if (sensors[key] !== true) { continue; }
 
       state.presses++;
