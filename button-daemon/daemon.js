@@ -2,25 +2,42 @@
 /**
  * Scanner hardware button daemon.
  *
- * Polls the ScanSnap's SANE sensors and fires a configured scan when the
- * physical Scan button is pressed. Also serves a small JSON API so the web UI
- * can read and edit button profiles.
- *
- * Two measured facts drive the design:
- *
- *  1. The button reads high for only ~150ms (measured: 142-167ms across 9
- *     presses). Polling slower than that misses presses. A 500ms interval -
- *     the obvious first guess - drops roughly two out of three.
- *
- *  2. A full sensor read costs ~0.097s wall (0.017s user, 0.072s sys) because
- *     it spawns scanimage. Polling flat out costs ~20% of one ARMv6 core
- *     permanently, on a box that also runs the scan server and ImageMagick.
- *
- * Those pull in opposite directions, so polling is adaptive: slow while the
- * ADF is empty (nothing useful can happen), flat out once paper is loaded
- * (a press is imminent and that is the only time the 150ms pulse matters).
+ * Watches the ScanSnap's Scan button and runs a configured scan when pressed.
+ * Also serves a small JSON API so the web UI can read and edit button profiles.
  *
  * No dependencies. Node's stdlib only.
+ *
+ * ---------------------------------------------------------------------------
+ * How often to poll: the whole design hinges on this
+ * ---------------------------------------------------------------------------
+ * The first version sampled flat out (~10/sec) on the theory that the button
+ * emits a ~150ms pulse. That was wrong, and expensively so:
+ *
+ *  - It burned ~32% of one ARMv6 core.
+ *  - It held the exclusive SANE device ~10% of the time, so roughly 1 in 10
+ *    UI-initiated scans failed with "open of device failed: Invalid argument".
+ *  - Worst, sustained `scanimage -A` eventually wedged the fujitsu backend
+ *    outright - every open failed and `scanimage -L` stopped listing the
+ *    scanner. Only a reboot cleared it.
+ *
+ * The 150ms figure was a misreading. Evidence:
+ *
+ *  - Fast polling showed `scan=yes` then `scan=no` ~150ms later, which looked
+ *    like a short pulse.
+ *  - But polling at 1/sec caught 4 presses out of 4. A true 150ms pulse would
+ *    be caught ~10% of the time; 4/4 is a 1-in-10,000 coincidence.
+ *  - Holding the button for 5s produced ONE high sample, not five.
+ *
+ * The consistent explanation: the flag LATCHES when pressed and is cleared by
+ * being read. The `no` 150ms later was not the pulse ending - it was the
+ * previous read consuming it.
+ *
+ * So the sensor is a mailbox, not a level. Polling slowly loses nothing, and a
+ * press is picked up on the next poll whenever that falls. 1.5s is chosen for
+ * responsiveness, not reliability; it could be far slower.
+ *
+ * A 90-sample run at 1/sec caused no wedging, versus hours of flat-out polling
+ * that did. Slow polling is both sufficient and much gentler.
  */
 
 'use strict';
@@ -37,10 +54,11 @@ const CONFIG = {
   scanimage: process.env.SCANIMAGE || '/usr/bin/scanimage',
   profileDir: process.env.PROFILE_DIR || path.join(__dirname, 'profiles'),
 
-  idlePollMs: 1000,   // ADF empty - nothing can usefully happen
-  activePollMs: 0,    // paper loaded - sample flat out to catch the ~150ms pulse
+  // Single rate - the latch means fast polling buys nothing. See header.
+  pollMs: 1500,
   busyPollMs: 5000,   // sensor read failed, assume a scan holds the device
-  debounceMs: 3000
+  debounceMs: 3000,
+  readTimeoutMs: 8000
 };
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -132,17 +150,47 @@ function scanimageRunning() {
   for (const pid of pids) {
     if (!/^\d+$/.test(pid)) { continue; }
     try {
-      if (fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim() === 'scanimage') {
-        return true;
-      }
+      if (fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim() !== 'scanimage') { continue; }
+      // Ignore sensor reads. `-A` only ever means our own poll - a real scan
+      // never passes it. Without this the daemon deadlocks against one of its
+      // own orphaned reads: the orphan holds the device, this guard sees it,
+      // and the daemon backs off forever. That happened, and cost a reboot.
+      const argv = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
+      if (argv.includes('-A')) { continue; }
+      return true;
     } catch { /* process exited between readdir and read */ }
   }
   return false;
 }
 
+/**
+ * Kill any orphaned sensor read left behind by a timeout.
+ *
+ * execFile's timeout sends SIGTERM, which scanimage ignores when it is stuck
+ * in a USB wait. The orphan then keeps the exclusive device forever. Only
+ * `-A` processes are eligible, so this can never kill a real scan.
+ */
+function reapStaleSensorReads() {
+  let pids;
+  try { pids = fs.readdirSync('/proc'); } catch { return; }
+  for (const pid of pids) {
+    if (!/^\d+$/.test(pid)) { continue; }
+    try {
+      if (fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim() !== 'scanimage') { continue; }
+      const argv = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
+      if (!argv.includes('-A')) { continue; }
+      warn(`reaping stale sensor read pid ${pid}`);
+      try { process.kill(Number(pid), 'SIGKILL'); } catch { /* already gone */ }
+    } catch { /* process exited */ }
+  }
+}
+
 function readSensors(deviceId) {
   return new Promise((resolve, reject) => {
-    execFile(CONFIG.scanimage, ['-d', deviceId, '-A'], { timeout: 8000 },
+    // SIGKILL, not the default SIGTERM: scanimage ignores SIGTERM when stuck
+    // in a USB wait, and a survivor keeps the exclusive device indefinitely.
+    execFile(CONFIG.scanimage, ['-d', deviceId, '-A'],
+      { timeout: CONFIG.readTimeoutMs, killSignal: 'SIGKILL' },
       (err, stdout) => {
         // A failure here usually means scanimage holds the device for a scan -
         // SANE devices are exclusive access. Treat it as "busy", not "broken".
@@ -249,7 +297,7 @@ async function pollLoop() {
     // Never touch the device while a scan is in flight. Polling during our own
     // trigger is what broke the first end-to-end test: trigger() set
     // state.scanning, but this loop ignored it and kept opening the device
-    // every second, colliding with the scan it had just started.
+    // every poll, colliding with the scan it had just started.
     if (state.scanning || scanimageRunning()) {
       state.deviceBusy = true;
       await sleep(CONFIG.busyPollMs);
@@ -261,8 +309,10 @@ async function pollLoop() {
       sensors = await readSensors(device);
       state.deviceBusy = false;
     } catch {
-      // Almost always a scan holding the device. Back off and retry.
+      // Usually a scan holding the device. Reap anything our own timeout left
+      // behind, or the orphan keeps the device and we never recover.
       state.deviceBusy = true;
+      reapStaleSensorReads();
       await sleep(CONFIG.busyPollMs);
       continue;
     }
@@ -272,41 +322,33 @@ async function pollLoop() {
     for (const profile of listProfiles()) {
       if (profile.enabled === false) { continue; }
       const key = (profile.sensor || 'scan').replace(/^--/, '');
-      const now = sensors[key] === true;
-      const before = prev[key] === true;
 
-      // Edge-triggered: a held button must not refire.
-      if (now && !before) {
-        state.presses++;
-        const since = Date.now() - state.lastPress;
-        if (since < (profile.debounceMs || CONFIG.debounceMs)) {
-          log(`press on "${key}" ignored (debounce, ${since}ms)`);
-          continue;
-        }
-        state.lastPress = Date.now();
+      // No edge detection needed. The flag latches until read, and this read
+      // consumed it, so a `true` here IS exactly one press - never a level we
+      // might count twice. That also means a held button fires once, which is
+      // what the 5-second hold test showed: one high sample, not five.
+      if (sensors[key] !== true) { continue; }
 
-        if (profile.requirePaper !== false && sensors['page-loaded'] !== true) {
-          log(`press on "${key}" ignored: ADF empty`);
-          continue;
-        }
-        if (sensors['cover-open'] === true) {
-          log(`press on "${key}" ignored: cover open`);
-          continue;
-        }
-        trigger(profile, `button:${key}`);
+      state.presses++;
+      const since = Date.now() - state.lastPress;
+      if (since < (profile.debounceMs || CONFIG.debounceMs)) {
+        log(`press on "${key}" ignored (debounce, ${since}ms)`);
+        continue;
       }
+      state.lastPress = Date.now();
+
+      if (profile.requirePaper !== false && sensors['page-loaded'] !== true) {
+        log(`press on "${key}" ignored: ADF empty`);
+        continue;
+      }
+      if (sensors['cover-open'] === true) {
+        log(`press on "${key}" ignored: cover open`);
+        continue;
+      }
+      trigger(profile, `button:${key}`);
     }
 
-    prev = sensors;
-
-    // Adaptive: sample flat out only when a press is genuinely imminent -
-    // paper loaded AND the scanner awake. Paper alone isn't enough: a stack
-    // left in the ADF overnight would otherwise burn ~32% of this single core
-    // indefinitely (measured). A sleeping scanner means nobody is standing
-    // there, and the wake itself is caught within one idle tick, after which
-    // we switch to fast polling well before any press.
-    const active = sensors['page-loaded'] === true && sensors['power-save'] !== true;
-    await sleep(active ? CONFIG.activePollMs : CONFIG.idlePollMs);
+    await sleep(CONFIG.pollMs);
   }
 }
 

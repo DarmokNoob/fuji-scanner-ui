@@ -4,6 +4,14 @@
   "description": "Physical Scan button on the ScanSnap. Duplex, 300 dpi, searchable PDF.",
   "enabled": true,
   "sensor": "--scan",
+
+  "//requirePaper": [
+    "Not redundant with the scanner's own behaviour. The button light does not",
+    "flash at all when pressed with an empty ADF, but the SANE --scan flag still",
+    "latches - observed three times with page-loaded=no. So the firmware is",
+    "stricter than the sensor, and without this guard a no-paper press fires a",
+    "scan that dies with 'Document feeder out of documents'."
+  ],
   "requirePaper": true,
   "debounceMs": 3000,
   "request": {

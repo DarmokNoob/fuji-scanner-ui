@@ -68,21 +68,46 @@ profiles. No dependencies — Node stdlib only.
 cd button-daemon && ./deploy.sh
 ```
 
-### Why the polling is adaptive
+### Why it polls slowly — and why that was not obvious
 
-Two measurements pull in opposite directions:
+The button sensor is a **latch, not a level**. It is set by a press and cleared by being
+read. This is the single most important fact about the hardware, and getting it wrong cost
+a wedged scanner and a reboot.
 
-- **The button reads high for only ~150 ms.** Measured across 9 presses: 142, 144, 144,
-  147, 153, 154, 160, 165, 167 ms. The obvious 500 ms poll interval drops roughly two
-  presses in three — it would have looked like flaky hardware.
-- **Each sensor read costs ~0.097 s** because it spawns `scanimage`. Polling flat out
-  measured **32% of one ARMv6 core**, on a board that also runs the scan server and
-  ImageMagick.
+The misleading evidence came first. Fast polling showed `scan=yes` followed by `scan=no`
+about 150 ms later, across nine presses (142–167 ms). That reads exactly like a 150 ms
+pulse, and implies you must sample ≥10×/sec to catch one.
 
-So the daemon samples flat out only when a press is genuinely imminent — paper loaded
-**and** the scanner awake — and at 1 s otherwise. Paper alone isn't sufficient: a stack
-left in the ADF overnight would otherwise burn a third of the CPU indefinitely. Idle cost
-measured at **7%**.
+Sampling that fast was a disaster:
+
+- ~32% of one ARMv6 core, since each read spawns `scanimage` at ~0.097 s
+- the exclusive SANE device held ~10% of the time, so roughly 1 in 10 UI-initiated scans
+  failed with `open of device failed: Invalid argument`
+- and after sustained polling the fujitsu backend wedged completely — every open failed
+  and `scanimage -L` stopped listing the scanner. Only a reboot cleared it.
+
+Two later experiments overturned the pulse theory:
+
+- Polling at **1/sec caught 4 presses out of 4**. A true 150 ms pulse would be caught ~10%
+  of the time; 4/4 is a 1-in-10,000 coincidence.
+- **Holding the button for 5 seconds produced one high sample, not five.**
+
+So the `no` 150 ms later was never the pulse ending — it was the previous read consuming
+the latch. The sensor is a mailbox. Polling slowly loses nothing.
+
+The daemon now polls at a flat **1.5 s**, chosen for responsiveness rather than
+reliability; it could be far slower. A 90-sample run at 1/sec caused no wedging at all,
+against hours of flat-out polling that did.
+
+This also removes the need for `scanbd` — no SANE reconfiguration, no `net:` backend, no
+disruption to a working setup.
+
+### Paper guard
+
+`requirePaper` is not redundant with the scanner's own behaviour. The button light does not
+flash when pressed with an empty ADF, but the SANE `--scan` flag still latches — observed
+three times with `page-loaded=no`. The firmware is stricter than the sensor, so without the
+guard a no-paper press fires a scan that dies with `Document feeder out of documents`.
 
 ### Profiles
 
