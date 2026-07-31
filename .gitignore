@@ -1,0 +1,8 @@
+# editor / OS cruft
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# local overrides
+.env

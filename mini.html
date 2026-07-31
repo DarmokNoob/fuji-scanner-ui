@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Fuji Scanner</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+
+  :root {
+    --bg: #f4f5f7;
+    --panel: #ffffff;
+    --line: #d9dce1;
+    --ink: #16191d;
+    --muted: #61676f;
+    --accent: #b4272b;
+    --accent-ink: #ffffff;
+    --ok: #1a7f47;
+    --warn: #9a5b00;
+    --radius: 10px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14161a;
+      --panel: #1c1f24;
+      --line: #2e333a;
+      --ink: #e8eaed;
+      --muted: #949aa3;
+      --accent: #e0393e;
+      --ok: #4ac07d;
+      --warn: #e0a145;
+    }
+  }
+
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%;
+    overflow-x: hidden;
+  }
+
+  .wrap { max-width: 900px; margin: 0 auto; padding: 12px 12px 40px; }
+
+  header {
+    display: flex; align-items: center; gap: 10px;
+    flex-wrap: wrap; padding: 4px 2px 12px;
+  }
+  header h1 { font-size: 17px; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.up { background: var(--ok); }
+  .dot.down { background: var(--accent); }
+  header .spacer { flex: 1 1 auto; }
+  header small { color: var(--muted); font-size: 12px; }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 14px; margin-bottom: 12px;
+  }
+  .card h2 {
+    font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--muted); margin: 0 0 12px; font-weight: 600;
+  }
+
+  /* minmax(0,…) is what stops long option text blowing out the grid on mobile */
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+    gap: 10px;
+  }
+
+  label { display: block; min-width: 0; }
+  label span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  select, input, button {
+    font: inherit; color: var(--ink); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 7px;
+    padding: 9px 10px; width: 100%; max-width: 100%; min-width: 0;
+  }
+
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .row > * { min-width: 0; }
+
+  button { cursor: pointer; font-weight: 600; width: auto; background: var(--panel); transition: opacity .15s; }
+  button:hover:not(:disabled) { opacity: .8; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary {
+    background: var(--accent); border-color: var(--accent);
+    color: var(--accent-ink); padding: 11px 22px; font-size: 16px;
+  }
+  button.sm { padding: 6px 11px; font-size: 13px; }
+
+  #status { margin-left: auto; font-size: 13px; color: var(--muted); text-align: right; overflow-wrap: anywhere; }
+  #status.busy { color: var(--warn); }
+  #status.err  { color: var(--accent); }
+  #status.ok   { color: var(--ok); }
+
+  .files { display: grid; gap: 8px; }
+  .file {
+    display: grid; grid-template-columns: 56px minmax(0, 1fr) auto;
+    gap: 10px; align-items: center;
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px;
+  }
+  .file img.thumb {
+    width: 56px; height: 56px; object-fit: cover; border-radius: 5px;
+    background: var(--bg); display: block; cursor: pointer;
+  }
+  .file .meta { min-width: 0; }
+  .file .nm { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+  .file .sub { font-size: 12px; color: var(--muted); }
+  .file .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .file.fresh { border-color: var(--ok); }
+
+  .empty { color: var(--muted); font-size: 14px; padding: 6px 2px; }
+
+  .diag { font-size: 12.5px; color: var(--muted); }
+  .diag div { padding: 1px 0; overflow-wrap: anywhere; }
+  .diag .bad { color: var(--accent); }
+
+  details summary {
+    cursor: pointer; font-size: 12px; text-transform: uppercase;
+    letter-spacing: .06em; color: var(--muted); font-weight: 600;
+  }
+  details[open] summary { margin-bottom: 12px; }
+
+  /* ---- viewer overlay ---- */
+  #viewer {
+    position: fixed; inset: 0; z-index: 50;
+    background: rgba(0,0,0,.88);
+    display: none; flex-direction: column;
+  }
+  #viewer.open { display: flex; }
+  #viewer .vbar {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 12px; flex: none;
+    background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  #viewer .vname {
+    font-size: 14px; font-weight: 600; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto;
+  }
+  #viewer .vbody {
+    flex: 1 1 auto; min-height: 0; display: flex;
+    align-items: center; justify-content: center; overflow: auto; padding: 8px;
+  }
+  #viewer .vbody img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+  #viewer .vbody iframe { width: 100%; height: 100%; border: 0; background: #fff; }
+  #viewer .vnote { color: #ddd; font-size: 14px; text-align: center; padding: 20px; max-width: 420px; }
+  #viewer .vnote img { max-width: 100%; margin-bottom: 14px; border-radius: 6px; }
+
+  @media (max-width: 420px) {
+    .wrap { padding: 8px 8px 32px; }
+    .card { padding: 11px; }
+    .file { grid-template-columns: 44px minmax(0, 1fr); }
+    .file img.thumb { width: 44px; height: 44px; }
+    .file .acts { grid-column: 1 / -1; justify-content: flex-start; }
+    button.primary { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <span class="dot" id="dot"></span>
+    <h1>Fuji Scanner</h1>
+    <span class="spacer"></span>
+    <small id="devname">connecting…</small>
+  </header>
+
+  <div class="card">
+    <h2>Scan settings</h2>
+    <div class="grid" id="controls"></div>
+    <div class="row" style="margin-top:14px">
+      <button class="primary" id="scan" disabled>Scan</button>
+      <button class="sm" id="refresh">Refresh</button>
+      <span id="status">loading…</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Scanned files</h2>
+    <div class="files" id="files"><div class="empty">nothing yet</div></div>
+  </div>
+
+  <div class="card">
+    <details>
+      <summary>Diagnostics</summary>
+      <div class="diag" id="diag"></div>
+    </details>
+  </div>
+
+</div>
+
+<div id="viewer" role="dialog" aria-modal="true">
+  <div class="vbar">
+    <span class="vname" id="vname"></span>
+    <button class="sm" id="vtab">Open in new tab</button>
+    <button class="sm" id="vclose">Close</button>
+  </div>
+  <div class="vbody" id="vbody"></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  // Relative paths only - keeps this working behind any reverse-proxy prefix,
+  // same convention the Vue app uses.
+  var API = 'api/v1/';
+
+  // A scan is a background job on the scanner; the HTTP request is only a
+  // fragile observer of it. Losing the request does not mean losing the scan.
+  var WATCH_POLL_MS = 5000;
+  var WATCH_MAX_MS = 10 * 60 * 1000;   // backend's own ceiling is 600s
+
+  var ctx = null, device = null, features = {};
+  var el = function (id) { return document.getElementById(id); };
+
+  function pretty(s) {
+    // "JPG | @:pipeline.high-quality" -> "JPG | High quality"
+    return String(s).replace(/@:[a-z0-9-]+\.([a-z0-9-]+)/gi, function (_, k) {
+      k = k.replace(/-/g, ' ');
+      return k.charAt(0).toUpperCase() + k.slice(1);
+    });
+  }
+
+  function say(msg, cls) {
+    var s = el('status');
+    s.textContent = msg;
+    s.className = cls || '';
+  }
+
+  function api(path, opts) {
+    return fetch(API + path, opts).then(function (r) {
+      if (!r.ok) {
+        return r.text().then(function (t) {
+          var e = new Error(r.status + ' ' + (t || r.statusText).slice(0, 200));
+          e.status = r.status;
+          throw e;
+        });
+      }
+      var ct = r.headers.get('content-type') || '';
+      return ct.indexOf('json') > -1 ? r.json() : r.text();
+    });
+  }
+
+  // A dropped connection (504/502/offline) means we lost sight of the job,
+  // not that it failed. A 4xx is a genuine bad request.
+  function isDropped(err) {
+    return !err.status || err.status === 502 || err.status === 504 ||
+           err.status === 408 || err.status >= 520;
+  }
+
+  function field(label, id, options, value) {
+    var opts = options.map(function (o) {
+      var v = typeof o === 'object' ? o.value : o;
+      var t = typeof o === 'object' ? o.text : pretty(o);
+      return '<option value="' + String(v).replace(/"/g, '&quot;') + '"' +
+             (String(v) === String(value) ? ' selected' : '') + '>' + t + '</option>';
+    }).join('');
+    return '<label><span>' + label + '</span>' +
+           '<select id="' + id + '">' + opts + '</select></label>';
+  }
+
+  function buildControls() {
+    var html = '';
+    if (features['--source']) {
+      html += field('Source', 'f_source', features['--source'].options, features['--source'].default);
+    }
+    if (features['--mode']) {
+      html += field('Mode', 'f_mode', features['--mode'].options, features['--mode'].default);
+    }
+    if (features['--resolution']) {
+      var r = features['--resolution'];
+      // 300 not the scanner's 600 default: 4x less CPU, RAM, temp disk and
+      // transfer, and plenty for documents.
+      html += field('Resolution (dpi)', 'f_res', r.options || [75, 150, 300, 600], 300);
+    }
+
+    var sizes = (ctx.paperSizes || []).map(function (p) {
+      return { value: p.dimensions.x + 'x' + p.dimensions.y, text: pretty(p.name) };
+    });
+    sizes.unshift({ value: 'max', text: 'Scanner maximum' });
+    html += field('Paper size', 'f_paper', sizes, 'max');
+
+    var ds = device.settings || {};
+    if (ds.pipeline) {
+      html += field('Output format', 'f_pipe', ds.pipeline.options, ds.pipeline.default);
+    }
+    if (ds.batchMode) {
+      html += field('Batch mode', 'f_batch', ds.batchMode.options, ds.batchMode.default);
+    }
+    el('controls').innerHTML = html;
+  }
+
+  function buildRequest() {
+    var v = function (id) { var n = el(id); return n ? n.value : undefined; };
+    var params = { deviceId: device.id, isPreview: false };
+
+    if (v('f_res')) { params.resolution = Number(v('f_res')); }
+    if (v('f_mode')) { params.mode = v('f_mode'); }
+    if (v('f_source')) { params.source = v('f_source'); }
+
+    var maxW = features['-x'] ? features['-x'].limits[1] : 215.8;
+    var maxH = features['-y'] ? features['-y'].limits[1] : 279.3;
+    var paper = v('f_paper');
+    var w = maxW, h = maxH;
+    if (paper && paper !== 'max') {
+      var p = paper.split('x');
+      w = Math.min(Number(p[0]), maxW);
+      h = Math.min(Number(p[1]), maxH);
+    }
+    params.left = 0; params.top = 0;
+    params.width = w; params.height = h;
+    if (features['--page-width'])  { params.pageWidth = w; }
+    if (features['--page-height']) { params.pageHeight = h; }
+
+    return {
+      params: params,
+      filters: [],
+      pipeline: v('f_pipe'),
+      batch: v('f_batch') || 'none',
+      index: 1
+    };
+  }
+
+  /* ---------------- viewer ---------------- */
+
+  var blobUrl = null;
+
+  function closeViewer() {
+    el('viewer').classList.remove('open');
+    el('vbody').innerHTML = '';
+    if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
+  }
+
+  function openViewer(name) {
+    var ext = (name.split('.').pop() || '').toLowerCase();
+    el('vname').textContent = name;
+    el('vbody').innerHTML = '<div class="vnote">loading…</div>';
+    el('viewer').classList.add('open');
+
+    // Browsers cannot render TIFF (Safari aside) - don't pretend otherwise.
+    if (ext === 'tif' || ext === 'tiff') {
+      el('vbody').innerHTML =
+        '<div class="vnote"><img src="' + API + 'files/' + encodeURIComponent(name) + '/thumbnail" alt="">' +
+        'TIFF can\'t be displayed by this browser. Shown above is the thumbnail — ' +
+        'download the file to view it full size.</div>';
+      return;
+    }
+
+    // The API sends Content-Disposition: attachment, so a plain link always
+    // downloads. Fetching to a blob and rendering ourselves sidesteps that
+    // without patching the server.
+    fetch(API + 'files/' + encodeURIComponent(name))
+      .then(function (r) {
+        if (!r.ok) { throw new Error(r.status + ' ' + r.statusText); }
+        return r.blob();
+      })
+      .then(function (b) {
+        if (blobUrl) { URL.revokeObjectURL(blobUrl); }
+        blobUrl = URL.createObjectURL(b);
+        if (ext === 'pdf') {
+          el('vbody').innerHTML = '<iframe src="' + blobUrl + '"></iframe>';
+        } else {
+          el('vbody').innerHTML = '<img src="' + blobUrl + '" alt="">';
+        }
+      })
+      .catch(function (e) {
+        el('vbody').innerHTML = '<div class="vnote">could not load: ' + e.message + '</div>';
+      });
+  }
+
+  el('vclose').addEventListener('click', closeViewer);
+  el('viewer').addEventListener('click', function (ev) {
+    if (ev.target === this) { closeViewer(); }
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') { closeViewer(); }
+  });
+  el('vtab').addEventListener('click', function () {
+    if (blobUrl) { window.open(blobUrl, '_blank'); }
+  });
+
+  /* ---------------- files ---------------- */
+
+  var freshNames = [];
+
+  function renderFiles(files) {
+    var box = el('files');
+    if (!files || !files.length) {
+      box.innerHTML = '<div class="empty">nothing yet</div>';
+      return;
+    }
+    box.innerHTML = files.map(function (f) {
+      var n = encodeURIComponent(f.name);
+      var when = f.lastModified ? new Date(f.lastModified).toLocaleString() : '';
+      var isImg = /\.(jpe?g|png|tiff?)$/i.test(f.name);
+      var thumb = isImg
+        ? '<img class="thumb" src="' + API + 'files/' + n + '/thumbnail" alt="" loading="lazy" data-view="' + f.name + '">'
+        : '<img class="thumb" alt="" data-view="' + f.name + '">';
+      return '<div class="file' + (freshNames.indexOf(f.name) > -1 ? ' fresh' : '') + '">' + thumb +
+        '<div class="meta"><div class="nm">' + f.name + '</div>' +
+        '<div class="sub">' + (f.sizeString || '') + (when ? ' &middot; ' + when : '') + '</div></div>' +
+        '<div class="acts">' +
+          '<button class="sm" data-view="' + f.name + '">View</button>' +
+          '<button class="sm" data-get="' + f.name + '">Download</button>' +
+          '<button class="sm" data-del="' + f.name + '">Delete</button>' +
+        '</div></div>';
+    }).join('');
+  }
+
+  function loadFiles() {
+    return api('files').then(function (fs) { renderFiles(fs); return fs; })
+      .catch(function (e) { say('file list failed: ' + e.message, 'err'); return []; });
+  }
+
+  function fileNames() {
+    return api('files').then(function (fs) {
+      return fs.map(function (f) { return f.name; });
+    }).catch(function () { return null; });
+  }
+
+  /* ---------------- scanning ---------------- */
+
+  var ticking = null, t0 = 0;
+
+  function startTick(prefix) {
+    stopTick();
+    t0 = t0 || Date.now();
+    var render = function () {
+      say(prefix + ' ' + Math.round((Date.now() - t0) / 1000) + 's', 'busy');
+    };
+    render();
+    ticking = setInterval(render, 1000);
+  }
+  function stopTick() { if (ticking) { clearInterval(ticking); ticking = null; } }
+
+  // The request died but the scanner almost certainly hasn't. Watch for the
+  // file to appear rather than lying to the user about a failure.
+  function watchForFile(before) {
+    var started = Date.now();
+    startTick('request dropped — scanner still working,');
+
+    return new Promise(function (resolve) {
+      var iv = setInterval(function () {
+        if (Date.now() - started > WATCH_MAX_MS) {
+          clearInterval(iv); stopTick();
+          say('gave up waiting after 10 min — check the file list', 'err');
+          resolve(false);
+          return;
+        }
+        fileNames().then(function (now) {
+          if (!now) { return; }
+          var added = now.filter(function (n) { return before.indexOf(n) === -1; });
+          if (added.length) {
+            clearInterval(iv); stopTick();
+            freshNames = added;
+            say('scan complete — ' + added.length + ' new file' + (added.length > 1 ? 's' : ''), 'ok');
+            loadFiles().then(function () { resolve(true); });
+          }
+        });
+      }, WATCH_POLL_MS);
+    });
+  }
+
+  el('scan').addEventListener('click', function () {
+    var btn = this;
+    btn.disabled = true;
+    freshNames = [];
+    t0 = Date.now();
+    startTick('scanning…');
+
+    fileNames().then(function (before) {
+      before = before || [];
+      return api('scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(buildRequest())
+      }).then(function () {
+        stopTick();
+        say('scan complete', 'ok');
+        return fileNames().then(function (now) {
+          freshNames = (now || []).filter(function (n) { return before.indexOf(n) === -1; });
+          return loadFiles();
+        });
+      }).catch(function (e) {
+        if (isDropped(e)) { return watchForFile(before); }
+        stopTick();
+        say('scan failed: ' + e.message, 'err');
+      });
+    }).then(function () {
+      btn.disabled = false;
+      t0 = 0;
+    });
+  });
+
+  el('refresh').addEventListener('click', function () {
+    say('refreshing…', 'busy');
+    Promise.all([loadContext(), loadFiles()]);
+  });
+
+  el('files').addEventListener('click', function (ev) {
+    var t = ev.target;
+    if (t.dataset.view) {
+      openViewer(t.dataset.view);
+    } else if (t.dataset.get) {
+      window.location.href = API + 'files/' + encodeURIComponent(t.dataset.get);
+    } else if (t.dataset.del) {
+      if (!confirm('Delete ' + t.dataset.del + '?')) { return; }
+      api('files/' + encodeURIComponent(t.dataset.del), { method: 'DELETE' })
+        .then(function () { say('deleted', 'ok'); return loadFiles(); })
+        .catch(function (e) { say('delete failed: ' + e.message, 'err'); });
+    }
+  });
+
+  /* ---------------- boot ---------------- */
+
+  function loadContext() {
+    return api('context').then(function (c) {
+      ctx = c;
+      if (!c.devices || !c.devices.length) { throw new Error('no scanner detected'); }
+      device = c.devices[0];
+      features = device.features || {};
+
+      el('dot').className = 'dot up';
+      el('devname').textContent = device.name + ' · v' + (c.version || '?');
+      buildControls();
+
+      var bad = (c.diagnostics || []).filter(function (d) { return !d.success; });
+      el('diag').innerHTML = (c.diagnostics || []).map(function (d) {
+        return '<div class="' + (d.success ? '' : 'bad') + '">' +
+               (d.success ? '✓ ' : '✗ ') + d.message + '</div>';
+      }).join('') || '<div>none reported</div>';
+
+      el('scan').disabled = false;
+      if (bad.length) {
+        say(bad.length + ' diagnostic issue' + (bad.length > 1 ? 's' : '') + ' — see below', 'err');
+      } else {
+        say('ready', 'ok');
+      }
+    }).catch(function (e) {
+      el('dot').className = 'dot down';
+      el('devname').textContent = 'unavailable';
+      say(e.message, 'err');
+    });
+  }
+
+  loadContext().then(loadFiles);
+})();
+</script>
+</body>
+</html>
