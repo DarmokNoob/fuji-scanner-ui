@@ -114,6 +114,32 @@ function writeProfile(id, profile) {
 
 const SENSOR_RE = /^\s+--([a-z0-9-]+)\[=\(yes\|no\)\]\s+\[(yes|no)\]/;
 
+/**
+ * Is anything else already talking to the scanner?
+ *
+ * SANE devices are exclusive-access, so a sensor read and a scan cannot
+ * overlap - whichever loses gets "open of device failed: Invalid argument".
+ * Reading /proc directly rather than shelling out to pgrep keeps this cheap
+ * enough to run before every poll.
+ *
+ * This only catches scans already in flight. It cannot close the race where
+ * scanservjs spawns scanimage *during* one of our 0.097s reads; that is what
+ * the retry wrapper on config.scanimage is for.
+ */
+function scanimageRunning() {
+  let pids;
+  try { pids = fs.readdirSync('/proc'); } catch { return false; }
+  for (const pid of pids) {
+    if (!/^\d+$/.test(pid)) { continue; }
+    try {
+      if (fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim() === 'scanimage') {
+        return true;
+      }
+    } catch { /* process exited between readdir and read */ }
+  }
+  return false;
+}
+
 function readSensors(deviceId) {
   return new Promise((resolve, reject) => {
     execFile(CONFIG.scanimage, ['-d', deviceId, '-A'], { timeout: 8000 },
@@ -220,6 +246,16 @@ async function pollLoop() {
   }
 
   for (;;) {
+    // Never touch the device while a scan is in flight. Polling during our own
+    // trigger is what broke the first end-to-end test: trigger() set
+    // state.scanning, but this loop ignored it and kept opening the device
+    // every second, colliding with the scan it had just started.
+    if (state.scanning || scanimageRunning()) {
+      state.deviceBusy = true;
+      await sleep(CONFIG.busyPollMs);
+      continue;
+    }
+
     let sensors;
     try {
       sensors = await readSensors(device);

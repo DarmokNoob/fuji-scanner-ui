@@ -1,0 +1,52 @@
+#!/bin/sh
+# Retrying wrapper around scanimage.
+#
+# SANE devices are exclusive-access. The button daemon opens the scanner for
+# ~0.097s to read its sensors, and if scanservjs spawns scanimage inside that
+# window the open fails with:
+#
+#   scanimage: open of device fujitsu:ScanSnap S1500:64333 failed: Invalid argument
+#
+# The daemon avoids scans it can see (it checks /proc and its own state), but it
+# cannot close the race where scanservjs starts *during* one of its reads.
+# Rather than have the two negotiate a lock, absorb it here: a failed open means
+# nothing was scanned, so retrying is safe and cannot double-feed paper.
+#
+# Only device-open failures are retried. Every other error passes straight
+# through with its original exit code, so genuine faults still surface.
+#
+# Wire it up in app-server/config/config.local.js:
+#     config.scanimage = '/usr/local/bin/scanimage-retry';
+
+REAL=/usr/bin/scanimage
+MAX=8
+DELAY=0.25
+
+i=0
+while [ "$i" -lt "$MAX" ]; do
+  err=$(mktemp)
+  "$REAL" "$@" 2>"$err"
+  rc=$?
+
+  if [ "$rc" -eq 0 ]; then
+    # Preserve warnings (e.g. "rounded value of page-width") on success.
+    [ -s "$err" ] && cat "$err" >&2
+    rm -f "$err"
+    exit 0
+  fi
+
+  if grep -q "open of device.*failed" "$err" 2>/dev/null; then
+    i=$((i + 1))
+    rm -f "$err"
+    [ "$i" -lt "$MAX" ] && sleep "$DELAY"
+    continue
+  fi
+
+  # Not a contention failure - surface it unchanged.
+  cat "$err" >&2
+  rm -f "$err"
+  exit "$rc"
+done
+
+echo "scanimage-retry: device stayed busy after $MAX attempts" >&2
+exit 1
