@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Scanned Files</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+
+  :root {
+    --bg: #f4f5f7; --panel: #ffffff; --line: #d9dce1; --ink: #16191d;
+    --muted: #61676f; --accent: #b4272b; --accent-ink: #ffffff;
+    --ok: #1a7f47; --warn: #9a5b00; --radius: 10px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14161a; --panel: #1c1f24; --line: #2e333a; --ink: #e8eaed;
+      --muted: #949aa3; --accent: #e0393e; --ok: #4ac07d; --warn: #e0a145;
+    }
+  }
+
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--ink);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%; overflow-x: hidden;
+  }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 12px 12px 40px; }
+
+  header { display: flex; align-items: center; gap: 10px; padding: 4px 2px 14px; }
+  header h1 { font-size: 17px; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
+  header .spacer { flex: 1 1 auto; }
+  header small { color: var(--muted); font-size: 12px; }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 14px; margin-bottom: 12px;
+  }
+
+  button {
+    font: inherit; cursor: pointer; font-weight: 600; background: var(--panel);
+    color: var(--ink); border: 1px solid var(--line); border-radius: 7px;
+    padding: 9px 10px; transition: opacity .15s;
+  }
+  button:hover:not(:disabled) { opacity: .8; }
+  button.sm { padding: 6px 11px; font-size: 13px; }
+
+  .files { display: grid; gap: 8px; }
+  .file {
+    display: grid; grid-template-columns: 56px minmax(0, 1fr) auto;
+    gap: 10px; align-items: center;
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px;
+  }
+  .file img.thumb {
+    width: 56px; height: 56px; object-fit: cover; border-radius: 5px;
+    background: var(--bg); display: block; cursor: pointer;
+  }
+  .file .meta { min-width: 0; }
+  .file .nm { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+  .file .sub { font-size: 12px; color: var(--muted); }
+  .file .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+
+  .empty { color: var(--muted); font-size: 14px; padding: 6px 2px; }
+  #status { font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+  #status.err { color: var(--accent); }
+  #status.ok { color: var(--ok); }
+
+  /* ---- viewer overlay (same behaviour as mini.html) ---- */
+  #viewer { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.88); display: none; flex-direction: column; }
+  #viewer.open { display: flex; }
+  #viewer .vbar { display: flex; align-items: center; gap: 8px; padding: 10px 12px; flex: none; background: var(--panel); border-bottom: 1px solid var(--line); }
+  #viewer .vname { font-size: 14px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
+  #viewer .vbody { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: auto; padding: 8px; }
+  #viewer .vbody img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+  #viewer .vnote { color: #ddd; font-size: 14px; text-align: center; padding: 20px; max-width: 420px; }
+  #viewer .vnote img { max-width: 100%; margin-bottom: 14px; border-radius: 6px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); padding: 11px 22px; font-size: 16px; }
+
+  @media (max-width: 420px) {
+    .wrap { padding: 8px 8px 32px; }
+    .card { padding: 11px; }
+    .file { grid-template-columns: 44px minmax(0, 1fr); }
+    .file img.thumb { width: 44px; height: 44px; }
+    .file .acts { grid-column: 1 / -1; justify-content: flex-start; }
+  }
+</style>
+</head>
+<body>
+<script src="nav.js" data-active="files"></script>
+<div class="wrap">
+
+  <header>
+    <h1>Scanned files</h1>
+    <span class="spacer"></span>
+    <small id="count"></small>
+  </header>
+
+  <div id="status"></div>
+
+  <div class="card">
+    <div class="files" id="files"><div class="empty">loading…</div></div>
+  </div>
+
+</div>
+
+<div id="viewer" role="dialog" aria-modal="true">
+  <div class="vbar">
+    <span class="vname" id="vname"></span>
+    <button class="sm" id="vtab">Open in new tab</button>
+    <button class="sm" id="vclose">Close</button>
+  </div>
+  <div class="vbody" id="vbody"></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var API = 'api/v1/';
+  var el = function (id) { return document.getElementById(id); };
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function say(msg, cls) {
+    var s = el('status');
+    s.textContent = msg;
+    s.className = cls || '';
+  }
+
+  function api(path, opts) {
+    return fetch(API + path, opts).then(function (r) {
+      if (!r.ok) {
+        return r.text().then(function (t) {
+          throw new Error(r.status + ' ' + (t || r.statusText).slice(0, 200));
+        });
+      }
+      var ct = r.headers.get('content-type') || '';
+      return ct.indexOf('json') > -1 ? r.json() : r.text();
+    });
+  }
+
+  /* ---------------- viewer (mirrors mini.html - see its comments for why) ---------------- */
+
+  var blobUrl = null;
+
+  function closeViewer() {
+    el('viewer').classList.remove('open');
+    el('vbody').innerHTML = '';
+    if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
+  }
+
+  function openViewer(name) {
+    var ext = (name.split('.').pop() || '').toLowerCase();
+    el('vname').textContent = name;
+    el('vbody').innerHTML = '<div class="vnote">loading…</div>';
+    el('viewer').classList.add('open');
+
+    if (ext === 'tif' || ext === 'tiff') {
+      el('vbody').innerHTML =
+        '<div class="vnote"><img src="' + API + 'files/' + encodeURIComponent(name) + '/thumbnail" alt="">' +
+        'TIFF can\'t be displayed by this browser. Shown above is the thumbnail — ' +
+        'download the file to view it full size.</div>';
+      return;
+    }
+
+    fetch(API + 'files/' + encodeURIComponent(name))
+      .then(function (r) {
+        if (!r.ok) { throw new Error(r.status + ' ' + r.statusText); }
+        return r.blob();
+      })
+      .then(function (b) {
+        if (blobUrl) { URL.revokeObjectURL(blobUrl); }
+        blobUrl = URL.createObjectURL(b);
+        if (ext === 'pdf') {
+          // Mobile Chrome generally won't render a PDF blob: URL inside a
+          // nested iframe - only a top-level navigation reliably works.
+          el('vbody').innerHTML =
+            '<div class="vnote">PDF ready. Your browser may not preview PDFs ' +
+            'inside this overlay - tap below to open it.' +
+            '<div style="margin-top:14px"><button class="primary" id="vopen">Open PDF</button></div>' +
+            '</div>';
+          el('vopen').addEventListener('click', function () { window.open(blobUrl, '_blank'); });
+        } else {
+          el('vbody').innerHTML = '<img src="' + blobUrl + '" alt="">';
+        }
+      })
+      .catch(function (e) {
+        el('vbody').innerHTML = '<div class="vnote">could not load: ' + escapeHtml(e.message) + '</div>';
+      });
+  }
+
+  el('vclose').addEventListener('click', closeViewer);
+  el('viewer').addEventListener('click', function (ev) { if (ev.target === this) { closeViewer(); } });
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') { closeViewer(); } });
+  el('vtab').addEventListener('click', function () { if (blobUrl) { window.open(blobUrl, '_blank'); } });
+
+  /* ---------------- file list ---------------- */
+
+  function renderFiles(files) {
+    el('count').textContent = files.length + ' file' + (files.length === 1 ? '' : 's');
+    var box = el('files');
+    if (!files.length) {
+      box.innerHTML = '<div class="empty">nothing scanned yet</div>';
+      return;
+    }
+    // Newest first, matching what someone just scanned expects to see.
+    files = files.slice().sort(function (a, b) {
+      return new Date(b.lastModified) - new Date(a.lastModified);
+    });
+    box.innerHTML = files.map(function (f) {
+      var n = encodeURIComponent(f.name);
+      var when = f.lastModified ? new Date(f.lastModified).toLocaleString() : '';
+      var isImg = /\.(jpe?g|png|tiff?)$/i.test(f.name);
+      var thumb = isImg
+        ? '<img class="thumb" src="' + API + 'files/' + n + '/thumbnail" alt="" loading="lazy" data-view="' + f.name + '">'
+        : '<img class="thumb" alt="" data-view="' + f.name + '">';
+      return '<div class="file">' + thumb +
+        '<div class="meta"><div class="nm">' + escapeHtml(f.name) + '</div>' +
+        '<div class="sub">' + (f.sizeString || '') + (when ? ' &middot; ' + when : '') + '</div></div>' +
+        '<div class="acts">' +
+          '<button class="sm" data-view="' + f.name + '">View</button>' +
+          '<button class="sm" data-get="' + f.name + '">Download</button>' +
+          '<button class="sm" data-rename="' + f.name + '">Rename</button>' +
+          '<button class="sm" data-del="' + f.name + '">Delete</button>' +
+        '</div></div>';
+    }).join('');
+  }
+
+  function loadFiles() {
+    return api('files').then(renderFiles).catch(function (e) {
+      say('could not load files: ' + e.message, 'err');
+    });
+  }
+
+  el('files').addEventListener('click', function (ev) {
+    var t = ev.target;
+
+    if (t.dataset.view) {
+      openViewer(t.dataset.view);
+    } else if (t.dataset.get) {
+      window.location.href = API + 'files/' + encodeURIComponent(t.dataset.get);
+    } else if (t.dataset.rename) {
+      var oldName = t.dataset.rename;
+      var newName = prompt('Rename to:', oldName);
+      if (!newName || newName === oldName) { return; }
+      say('renaming…');
+      api('files/' + encodeURIComponent(oldName), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ newName: newName })
+      }).then(function () { say('renamed', 'ok'); return loadFiles(); })
+        .catch(function (e) { say('rename failed: ' + e.message, 'err'); });
+    } else if (t.dataset.del) {
+      if (!confirm('Delete ' + t.dataset.del + '?')) { return; }
+      api('files/' + encodeURIComponent(t.dataset.del), { method: 'DELETE' })
+        .then(function () { say('deleted', 'ok'); return loadFiles(); })
+        .catch(function (e) { say('delete failed: ' + e.message, 'err'); });
+    }
+  });
+
+  loadFiles();
+})();
+</script>
+</body>
+</html>

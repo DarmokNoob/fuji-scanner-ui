@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Scanner Health</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+
+  :root {
+    --bg: #f4f5f7; --panel: #ffffff; --line: #d9dce1; --ink: #16191d;
+    --muted: #61676f; --accent: #b4272b; --ok: #1a7f47; --warn: #9a5b00;
+    --radius: 10px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14161a; --panel: #1c1f24; --line: #2e333a; --ink: #e8eaed;
+      --muted: #949aa3; --accent: #e0393e; --ok: #4ac07d; --warn: #e0a145;
+    }
+  }
+
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--ink);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%; overflow-x: hidden;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 12px 12px 40px; }
+  h1 { font-size: 17px; font-weight: 650; margin: 4px 2px 14px; letter-spacing: -0.01em; }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 14px; margin-bottom: 14px;
+  }
+  .card h2 { font-size: 15px; font-weight: 650; margin: 0 0 12px; }
+  .card h2 a { font-size: 12px; font-weight: 500; color: var(--muted); float: right; }
+
+  .statusgrid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 8px; font-size: 13px;
+  }
+  .statusgrid div { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+  .statusgrid .label { color: var(--muted); font-size: 11px; display: block; }
+  .statusgrid .warn-value { color: var(--warn); font-weight: 600; }
+  .statusgrid .ok-value { color: var(--ok); }
+
+  .bar-track {
+    height: 6px; border-radius: 4px; background: var(--bg);
+    border: 1px solid var(--line); overflow: hidden; margin-top: 4px;
+  }
+  .bar-fill { height: 100%; background: var(--ok); }
+  .bar-fill.warn { background: var(--warn); }
+  .bar-fill.crit { background: var(--accent); }
+
+  .diag div { padding: 1px 0; font-size: 12.5px; overflow-wrap: anywhere; }
+  .diag .bad { color: var(--accent); }
+  .empty { color: var(--muted); font-size: 14px; }
+
+  button {
+    font: inherit; cursor: pointer; font-weight: 600; background: var(--panel);
+    color: var(--ink); border: 1px solid var(--line); border-radius: 7px;
+    padding: 6px 11px; font-size: 13px;
+  }
+
+  a.linklike { color: var(--accent); text-decoration: none; font-weight: 600; font-size: 13px; }
+
+  @media (max-width: 420px) {
+    .wrap { padding: 8px 8px 32px; }
+    .card { padding: 11px; }
+  }
+</style>
+</head>
+<body>
+<script src="nav.js" data-active="health"></script>
+<div class="wrap">
+
+  <h1>Scanner health</h1>
+
+  <div class="card">
+    <h2>Raspberry Pi</h2>
+    <div class="statusgrid" id="piStats"><div class="empty">loading…</div></div>
+  </div>
+
+  <div class="card">
+    <h2>scanservjs</h2>
+    <div class="statusgrid" id="serverStats"><div class="empty">loading…</div></div>
+    <div class="diag" id="diag" style="margin-top:10px"></div>
+  </div>
+
+  <div class="card">
+    <h2>Button daemon</h2>
+    <div class="statusgrid" id="buttonStats"><div class="empty">loading…</div></div>
+  </div>
+
+  <div class="card">
+    <h2>Links</h2>
+    <div style="display:flex; flex-direction:column; gap:8px">
+      <a class="linklike" href="api-docs/" target="_blank" rel="noopener">API documentation (Swagger)</a>
+      <a class="linklike" href="/" target="_blank" rel="noopener">Full scanservjs UI</a>
+    </div>
+  </div>
+
+  <div class="row" style="margin-top:4px">
+    <button id="refresh">Refresh</button>
+  </div>
+
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var API = 'api/v1/';
+  var BUTTONS = 'buttons/api/';
+  var el = function (id) { return document.getElementById(id); };
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function friendlyError(e) {
+    if (e.status === 502 || e.status === 503 || e.status === 504) { return 'not running'; }
+    return escapeHtml(e.message);
+  }
+
+  function api(base, path) {
+    return fetch(base + path).then(function (r) {
+      if (!r.ok) {
+        return r.text().then(function (t) {
+          var e = new Error(r.status + ' ' + (t || r.statusText).slice(0, 200));
+          e.status = r.status;
+          throw e;
+        });
+      }
+      return r.json();
+    });
+  }
+
+  function tile(label, value, extraClass) {
+    return '<div><span class="label">' + label + '</span>' +
+           '<span' + (extraClass ? ' class="' + extraClass + '"' : '') + '>' + value + '</span></div>';
+  }
+
+  function barClass(pct) {
+    if (pct >= 90) { return 'crit'; }
+    if (pct >= 75) { return 'warn'; }
+    return '';
+  }
+
+  function bar(pct) {
+    return '<div class="bar-track"><div class="bar-fill ' + barClass(pct) +
+           '" style="width:' + Math.min(100, Math.max(0, pct)) + '%"></div></div>';
+  }
+
+  /* ---------------- Pi + button daemon (from the button daemon's /api/system) ---------------- */
+
+  function loadPiStats() {
+    return api(BUTTONS, 'system').then(function (s) {
+      var memPct = Math.round((1 - s.memFreeMB / s.memTotalMB) * 100);
+      var diskPct = s.disk ? s.disk.usedPercent : null;
+      var tempClass = s.cpuTempC != null && s.cpuTempC >= 70 ? 'warn-value' : '';
+      var loadClass = s.loadavg[0] > s.cpuCount ? 'warn-value' : '';
+
+      el('piStats').innerHTML =
+        tile('Hostname', escapeHtml(s.hostname)) +
+        tile('CPU temp', s.cpuTempC != null ? s.cpuTempC + '&deg;C' : 'n/a', tempClass) +
+        tile('Load (1m)', s.loadavg[0].toFixed(2) + ' / ' + s.cpuCount + ' core', loadClass) +
+        tile('Pi uptime', Math.round(s.osUptimeSec / 3600) + ' h') +
+        tile('Memory', s.memFreeMB + ' MB free / ' + s.memTotalMB + ' MB' + bar(memPct)) +
+        (s.disk ? tile('Disk (/)', s.disk.freeMB + ' MB free' + bar(diskPct)) : '');
+    }).catch(function (e) {
+      el('piStats').innerHTML = '<div class="empty">unavailable: ' + friendlyError(e) + '</div>';
+    });
+  }
+
+  function loadButtonStats() {
+    return api(BUTTONS, 'status').then(function (s) {
+      el('buttonStats').innerHTML =
+        tile('Watching', s.watching ? 'on' : 'off', s.watching ? 'ok-value' : 'warn-value') +
+        tile('Daemon uptime', Math.round(s.uptimeSec / 60) + ' min') +
+        tile('Presses seen', s.presses || 0) +
+        tile('Scans fired', s.triggers || 0) +
+        tile('Errors', s.errors || 0);
+      if (!s.watching) {
+        el('buttonStats').innerHTML +=
+          '<div class="empty" style="grid-column:1/-1">Polling is off pending a redesign - ' +
+          'see the Settings page for details. Profile editing still works.</div>';
+      }
+    }).catch(function (e) {
+      el('buttonStats').innerHTML = '<div class="empty">unavailable: ' + friendlyError(e) + '</div>';
+    });
+  }
+
+  /* ---------------- scanservjs itself ---------------- */
+
+  function loadServerStats() {
+    return Promise.all([api(API, 'system'), api(API, 'context')]).then(function (r) {
+      var sys = r[0], ctx = r[1];
+      el('serverStats').innerHTML =
+        tile('Version', escapeHtml(ctx.version || '?')) +
+        tile('Node', escapeHtml(sys.node || '?')) +
+        tile('Platform', escapeHtml(sys.os.platform + '/' + sys.os.arch)) +
+        tile('Devices seen', (ctx.devices || []).length);
+
+      var diag = ctx.diagnostics || [];
+      var bad = diag.filter(function (d) { return !d.success; });
+      el('diag').innerHTML = diag.map(function (d) {
+        return '<div class="' + (d.success ? '' : 'bad') + '">' +
+               (d.success ? '✓ ' : '✗ ') + escapeHtml(d.message) + '</div>';
+      }).join('') || '<div>no diagnostics reported</div>';
+      if (bad.length) {
+        el('serverStats').innerHTML += tile('Diagnostics', bad.length + ' issue' + (bad.length > 1 ? 's' : ''), 'warn-value');
+      }
+    }).catch(function (e) {
+      el('serverStats').innerHTML = '<div class="empty">unavailable: ' + escapeHtml(e.message) + '</div>';
+    });
+  }
+
+  function loadAll() {
+    loadPiStats();
+    loadServerStats();
+    loadButtonStats();
+  }
+
+  el('refresh').addEventListener('click', loadAll);
+  loadAll();
+  setInterval(loadAll, 15000);
+})();
+</script>
+</body>
+</html>

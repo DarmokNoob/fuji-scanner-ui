@@ -14,7 +14,9 @@
 
   var PAGES = [
     { id: 'scan', label: 'Scan', href: 'mini.html' },
-    { id: 'settings', label: 'Button settings', href: 'settings.html' }
+    { id: 'files', label: 'Files', href: 'files.html' },
+    { id: 'settings', label: 'Button settings', href: 'settings.html' },
+    { id: 'health', label: 'Health', href: 'health.html' }
   ];
 
   var script = document.currentScript;
