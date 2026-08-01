@@ -172,6 +172,7 @@
 
   <div class="card">
     <h2>Scan settings</h2>
+    <div class="grid" id="deviceRow" style="margin-bottom:10px"></div>
     <div class="grid" id="controls"></div>
     <div class="row" style="margin-top:14px">
       <button class="primary" id="scan" disabled>Scan</button>
@@ -262,6 +263,53 @@
   function isDropped(err) {
     return !err.status || err.status === 502 || err.status === 504 ||
            err.status === 408 || err.status >= 520;
+  }
+
+  // Device ids are protocol identifiers, not names meant for a human to read
+  // (e.g. "fujitsu:ScanSnap S1500:64333", "escl:https://192.168.113.15:443").
+  // Reformat generically by protocol prefix rather than hardcoding any
+  // specific model, so this doesn't need updating if the network scanner
+  // changes.
+  function prettyDeviceName(d) {
+    var id = d.id;
+    if (id.indexOf('fujitsu:') === 0) {
+      var p = id.split(':');
+      return (p[1] || id) + ' (USB)';
+    }
+    if (id.indexOf('escl:') === 0) {
+      var m = id.match(/https?:\/\/([^:/]+)/);
+      return 'Network scanner (eSCL)' + (m ? ' @ ' + m[1] : '');
+    }
+    if (id.indexOf('airscan:') === 0) {
+      var parts = id.split(':');
+      return (parts[2] || id) + ' (AirScan)';
+    }
+    return d.name || id;
+  }
+
+  var DEVICE_KEY = 'fuji-scanner-device';
+
+  function buildDeviceRow() {
+    var box = el('deviceRow');
+    if (!ctx.devices || ctx.devices.length < 2) {
+      // Nothing to choose between - don't show a menu with one option in it.
+      box.innerHTML = '';
+      return;
+    }
+    var opts = ctx.devices.map(function (d) {
+      return { value: d.id, text: prettyDeviceName(d) };
+    });
+    box.innerHTML = field('Scanner', 'f_device', opts, device.id);
+    el('f_device').addEventListener('change', function () {
+      var chosenId = this.value;
+      var chosen = ctx.devices.filter(function (d) { return d.id === chosenId; })[0];
+      if (!chosen) { return; }
+      device = chosen;
+      features = device.features || {};
+      try { localStorage.setItem(DEVICE_KEY, device.id); } catch { /* private mode etc */ }
+      el('devname').textContent = device.name + ' · v' + (ctx.version || '?');
+      buildControls();
+    });
   }
 
   function field(label, id, options, value) {
@@ -547,11 +595,15 @@
     return api('context').then(function (c) {
       ctx = c;
       if (!c.devices || !c.devices.length) { throw new Error('no scanner detected'); }
-      device = c.devices[0];
+
+      var savedId = null;
+      try { savedId = localStorage.getItem(DEVICE_KEY); } catch { /* private mode etc */ }
+      device = c.devices.filter(function (d) { return d.id === savedId; })[0] || c.devices[0];
       features = device.features || {};
 
       el('dot').className = 'dot up';
       el('devname').textContent = device.name + ' · v' + (c.version || '?');
+      buildDeviceRow();
       buildControls();
 
       var bad = (c.diagnostics || []).filter(function (d) { return !d.success; });
