@@ -143,6 +143,31 @@ the room.
 Gating on paper is policy, not a hardware limit — the button fires regardless of ADF state
 and even with the cover open. Scanning an empty ADF is pointless, so the gate stays.
 
+## SMB delivery
+
+`scanservjs-config/config.local.js` pushes every completed scan to an SMB share via
+`smbclient`, wired into `afterScan(fileInfo)` — the hook scanservjs calls after any scan
+finishes, from any UI or the button daemon, so delivery logic lives in one place.
+
+```sh
+cd scanservjs-config
+SMB_HOST=192.168.1.50 SMB_SHARE=Scans SMB_SUBDIR=Fuji ./deploy.sh
+```
+
+Omit the env vars and it deploys with SMB left as placeholders — scans still work, delivery
+just logs a harmless error each time.
+
+**The password is never typed into this conversation.** Create
+`/root/.smb-credentials` yourself, on the Pi, following `smb-credentials.example`. `deploy.sh`
+only checks whether the file exists; it never writes to it.
+
+`afterScan` is awaited with no try/catch by
+[scan-controller.js:179](../scanservjs/app-server/src/scan-controller.js#L179), so a
+rejected promise there would turn an already-successful scan into a reported failure even
+though the file exists locally. `smbUpload()` in `config.local.js` is written to never
+reject — a failed transfer logs and moves on. The local copy stays regardless, which is
+what makes a retry possible later instead of a lost scan.
+
 ## Known gaps vs the stock UI
 
 - No preview or crop-region selection (the expensive one)

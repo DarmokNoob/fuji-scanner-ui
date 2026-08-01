@@ -7,6 +7,46 @@
  *
  * Deployed to: /home/pi/scanservjs/app-server/config/config.local.js
  */
+const { execFile } = require('child_process');
+const path = require('path');
+
+const SMB = {
+  host: '__SMB_HOST__',     // e.g. 192.168.113.50
+  share: '__SMB_SHARE__',   // e.g. Scans - no leading/trailing slash
+  subdir: '__SMB_SUBDIR__', // e.g. Fuji - empty string for the share root
+  credentialsFile: '/root/.smb-credentials'
+};
+
+/**
+ * Push one file to the SMB share via smbclient.
+ *
+ * Deliberately never rejects. scan-controller.js awaits afterScan() with no
+ * try/catch around the call, so a rejected promise here would turn an already
+ * -successful scan into a reported failure even though the file exists on
+ * disk. A failed transfer should be a retry, not a lost scan - and the local
+ * copy staying put is exactly what makes that retry possible later.
+ */
+function smbUpload(fileInfo) {
+  return new Promise((resolve) => {
+    const remoteName = path.basename(fileInfo.fullname);
+    const cmds = [];
+    if (SMB.subdir) { cmds.push(`cd ${SMB.subdir}`); }
+    cmds.push(`put "${fileInfo.fullname}" "${remoteName}"`);
+
+    execFile('/usr/bin/smbclient',
+      [`//${SMB.host}/${SMB.share}`, '-A', SMB.credentialsFile, '-c', cmds.join('; ')],
+      { timeout: 60000 },
+      (err, stdout, stderr) => {
+        if (err) {
+          console.error(`[smb] upload failed for ${fileInfo.name}: ${(stderr || err.message).trim()}`);
+        } else {
+          console.log(`[smb] uploaded ${fileInfo.name} -> //${SMB.host}/${SMB.share}${SMB.subdir ? '/' + SMB.subdir : ''}`);
+        }
+        resolve();
+      });
+  });
+}
+
 module.exports = {
   /**
    * @param {Configuration} config
@@ -38,15 +78,18 @@ module.exports = {
 
   /**
    * Called after every scan completes, whichever UI or the button daemon
-   * started it - the natural place for delivery. SMB goes here.
+   * started it - so delivery logic lives in exactly one place.
    * @param {FileInfo} fileInfo
    * @returns {Promise.<any>}
    */
   async afterScan(fileInfo) {
-    // Placeholder - SMB delivery lands here once the share details are known.
-    // Keeping the local copy is deliberate: it buffers the scan so delivery
-    // never makes the scanner wait, and a failed transfer is a retry rather
-    // than a lost scan.
+    try {
+      await smbUpload(fileInfo);
+    } catch (e) {
+      // smbUpload already resolves rather than rejects; this is belt and
+      // suspenders in case that ever changes.
+      console.error('[smb] unexpected error', e);
+    }
   },
 
   /**

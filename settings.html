@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Scanner Button Settings</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+
+  :root {
+    --bg: #f4f5f7; --panel: #ffffff; --line: #d9dce1; --ink: #16191d;
+    --muted: #61676f; --accent: #b4272b; --accent-ink: #ffffff;
+    --ok: #1a7f47; --warn: #9a5b00; --radius: 10px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14161a; --panel: #1c1f24; --line: #2e333a; --ink: #e8eaed;
+      --muted: #949aa3; --accent: #e0393e; --ok: #4ac07d; --warn: #e0a145;
+    }
+  }
+
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--ink);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%; overflow-x: hidden;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 12px 12px 40px; }
+
+  h1 { font-size: 17px; font-weight: 650; margin: 4px 2px 14px; letter-spacing: -0.01em; }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 14px; margin-bottom: 14px;
+  }
+  .card h2 {
+    font-size: 15px; font-weight: 650; margin: 0 0 2px; display: flex;
+    align-items: center; gap: 10px;
+  }
+  .card .desc { font-size: 12.5px; color: var(--muted); margin: 2px 0 14px; }
+
+  label { display: block; min-width: 0; }
+  label span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  select, input[type=number], input[type=text], button {
+    font: inherit; color: var(--ink); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 7px;
+    padding: 9px 10px; width: 100%; max-width: 100%; min-width: 0;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+    gap: 10px; margin-bottom: 12px;
+  }
+
+  .switch { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+  .switch input { width: auto; }
+
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  button {
+    cursor: pointer; font-weight: 600; width: auto; background: var(--panel);
+    transition: opacity .15s;
+  }
+  button:hover:not(:disabled) { opacity: .8; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button.sm { padding: 6px 11px; font-size: 13px; }
+
+  .result { font-size: 13px; margin-top: 10px; color: var(--muted); }
+  .result.ok { color: var(--ok); }
+  .result.err { color: var(--accent); }
+  .result.busy { color: var(--warn); }
+
+  .statusgrid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 8px; font-size: 13px;
+  }
+  .statusgrid div { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+  .statusgrid .label { color: var(--muted); font-size: 11px; display: block; }
+  .statusgrid .yes { color: var(--ok); font-weight: 600; }
+  .statusgrid .no { color: var(--muted); }
+
+  .empty { color: var(--muted); font-size: 14px; padding: 6px 2px; }
+
+  @media (max-width: 420px) {
+    .wrap { padding: 8px 8px 32px; }
+    .card { padding: 11px; }
+  }
+</style>
+</head>
+<body>
+<script src="nav.js" data-active="settings"></script>
+<div class="wrap">
+
+  <h1>Scanner button settings</h1>
+
+  <div class="card">
+    <h2>Scanner status</h2>
+    <div class="statusgrid" id="daemonStatus"><div class="empty">loading…</div></div>
+    <div class="row" style="margin-top:10px">
+      <button class="sm" id="refreshStatus">Refresh</button>
+    </div>
+  </div>
+
+  <div id="profiles"><div class="empty">loading profiles…</div></div>
+
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  // Same-origin as mini.html - scanservjs API is reached directly.
+  var API = 'api/v1/';
+  // Proxied by nginx at /buttons/ -> 127.0.0.1:8081/, so this page works over
+  // HTTPS without a mixed-content block (the daemon itself only speaks plain
+  // HTTP on localhost).
+  var BUTTONS = 'buttons/api/';
+
+  var el = function (id) { return document.getElementById(id); };
+  var ctx = null, device = null, features = {};
+
+  function pretty(s) {
+    return String(s).replace(/@:[a-z0-9-]+\.([a-z0-9-]+)/gi, function (_, k) {
+      k = k.replace(/-/g, ' ');
+      return k.charAt(0).toUpperCase() + k.slice(1);
+    });
+  }
+
+  function api(base, path, opts) {
+    return fetch(base + path, opts).then(function (r) {
+      if (!r.ok) {
+        return r.text().then(function (t) {
+          throw new Error(r.status + ' ' + (t || r.statusText).slice(0, 200));
+        });
+      }
+      var ct = r.headers.get('content-type') || '';
+      return ct.indexOf('json') > -1 ? r.json() : r.text();
+    });
+  }
+
+  /* ---------------- daemon status ---------------- */
+
+  function renderStatus(s) {
+    var sn = s.sensors || {};
+    var yn = function (v) { return '<span class="' + (v ? 'yes">yes' : 'no">no') + '</span>'; };
+    el('daemonStatus').innerHTML =
+      '<div><span class="label">paper loaded</span>' + yn(sn['page-loaded']) + '</div>' +
+      '<div><span class="label">awake</span>' + yn(sn['power-save'] !== true) + '</div>' +
+      '<div><span class="label">cover</span>' + yn(sn['cover-open'] !== true ? false : true).replace('yes','closed').replace('no','open') + '</div>' +
+      '<div><span class="label">scanning now</span>' + yn(s.scanning) + '</div>' +
+      '<div><span class="label">presses seen</span>' + (s.presses || 0) + '</div>' +
+      '<div><span class="label">scans fired</span>' + (s.triggers || 0) + '</div>' +
+      '<div><span class="label">errors</span>' + (s.errors || 0) + '</div>' +
+      '<div><span class="label">uptime</span>' + Math.round((s.uptimeSec || 0) / 60) + ' min</div>';
+  }
+
+  function loadStatus() {
+    return api(BUTTONS, 'status')
+      .then(renderStatus)
+      .catch(function (e) {
+        el('daemonStatus').innerHTML = '<div class="empty">daemon unreachable: ' + e.message + '</div>';
+      });
+  }
+  el('refreshStatus').addEventListener('click', loadStatus);
+
+  /* ---------------- profile form ---------------- */
+
+  function field(label, id, options, value) {
+    var opts = options.map(function (o) {
+      var v = typeof o === 'object' ? o.value : o;
+      var t = typeof o === 'object' ? o.text : pretty(o);
+      return '<option value="' + String(v).replace(/"/g, '&quot;') + '"' +
+             (String(v) === String(value) ? ' selected' : '') + '>' + t + '</option>';
+    }).join('');
+    return '<label><span>' + label + '</span>' +
+           '<select id="' + id + '">' + opts + '</select></label>';
+  }
+
+  function paperSizeOptions() {
+    var sizes = (ctx.paperSizes || []).map(function (p) {
+      return { value: p.dimensions.x + 'x' + p.dimensions.y, text: pretty(p.name) };
+    });
+    sizes.unshift({ value: 'max', text: 'Scanner maximum' });
+    return sizes;
+  }
+
+  function currentPaperValue(p) {
+    var w = p.params.width, h = p.params.height;
+    var maxW = features['-x'] ? features['-x'].limits[1] : null;
+    var maxH = features['-y'] ? features['-y'].limits[1] : null;
+    if (maxW != null && Math.abs(w - maxW) < 0.5 && Math.abs(h - maxH) < 0.5) { return 'max'; }
+    return w + 'x' + h;
+  }
+
+  function profileCard(profile) {
+    var p = profile.request || {};
+    var params = p.params || {};
+    var ds = device.settings || {};
+    var pid = profile.id;
+
+    var body = '';
+    if (features['--source']) {
+      body += field('Source', 'src_' + pid, features['--source'].options, params.source);
+    }
+    if (features['--mode']) {
+      body += field('Mode', 'mode_' + pid, features['--mode'].options, params.mode);
+    }
+    if (features['--resolution']) {
+      var r = features['--resolution'];
+      body += field('Resolution (dpi)', 'res_' + pid, r.options || [75, 150, 300, 600], params.resolution);
+    }
+    body += field('Paper size', 'paper_' + pid, paperSizeOptions(), currentPaperValue(params));
+    if (ds.pipeline) {
+      body += field('Output format', 'pipe_' + pid, ds.pipeline.options, p.pipeline);
+    }
+    if (ds.batchMode) {
+      body += field('Batch mode', 'batch_' + pid, ds.batchMode.options, p.batch);
+    }
+
+    return '' +
+      '<div class="card" data-profile="' + pid + '">' +
+        '<h2>' +
+          '<label class="switch" style="font-size:15px;color:inherit">' +
+            '<input type="checkbox" id="en_' + pid + '"' + (profile.enabled !== false ? ' checked' : '') + '>' +
+            (profile.label || pid) +
+          '</label>' +
+        '</h2>' +
+        '<div class="desc">' + (profile.description || '') + '</div>' +
+        '<div class="grid">' + body + '</div>' +
+        '<div class="grid">' +
+          '<label><span>Require paper loaded</span>' +
+            '<select id="paperreq_' + pid + '">' +
+              '<option value="1"' + (profile.requirePaper !== false ? ' selected' : '') + '>Yes</option>' +
+              '<option value="0"' + (profile.requirePaper === false ? ' selected' : '') + '>No</option>' +
+            '</select>' +
+          '</label>' +
+          '<label><span>Debounce (ms)</span>' +
+            '<input type="number" id="deb_' + pid + '" min="0" step="500" value="' + (profile.debounceMs || 3000) + '">' +
+          '</label>' +
+        '</div>' +
+        '<div class="row">' +
+          '<button class="primary" data-save="' + pid + '">Save</button>' +
+          '<button class="sm" data-test="' + pid + '">Test fire</button>' +
+        '</div>' +
+        '<div class="result" id="result_' + pid + '"></div>' +
+      '</div>';
+  }
+
+  function collectProfile(original) {
+    var pid = original.id;
+    var v = function (id) { var n = el(id); return n ? n.value : undefined; };
+    var maxW = features['-x'] ? features['-x'].limits[1] : 215.8;
+    var maxH = features['-y'] ? features['-y'].limits[1] : 279.3;
+
+    var paper = v('paper_' + pid);
+    var w = maxW, h = maxH;
+    if (paper && paper !== 'max') {
+      var parts = paper.split('x');
+      w = Math.min(Number(parts[0]), maxW);
+      h = Math.min(Number(parts[1]), maxH);
+    }
+
+    var params = { source: v('src_' + pid), mode: v('mode_' + pid), left: 0, top: 0, width: w, height: h };
+    if (v('res_' + pid)) { params.resolution = Number(v('res_' + pid)); }
+    if (features['--page-width'])  { params.pageWidth = w; }
+    if (features['--page-height']) { params.pageHeight = h; }
+
+    var updated = JSON.parse(JSON.stringify(original));
+    updated.enabled = el('en_' + pid).checked;
+    updated.requirePaper = v('paperreq_' + pid) === '1';
+    updated.debounceMs = Number(el('deb_' + pid).value) || 3000;
+    updated.request = {
+      params: params,
+      filters: (original.request && original.request.filters) || [],
+      pipeline: v('pipe_' + pid),
+      batch: v('batch_' + pid) || 'none'
+    };
+    return updated;
+  }
+
+  var profilesById = {};
+
+  function loadProfiles() {
+    return api(BUTTONS, 'profiles').then(function (profiles) {
+      if (!profiles.length) {
+        el('profiles').innerHTML = '<div class="empty">no button profiles found</div>';
+        return;
+      }
+      profilesById = {};
+      profiles.forEach(function (p) { profilesById[p.id] = p; });
+      el('profiles').innerHTML = profiles.map(profileCard).join('');
+    }).catch(function (e) {
+      el('profiles').innerHTML = '<div class="empty">could not load profiles: ' + e.message + '</div>';
+    });
+  }
+
+  function showResult(pid, msg, cls) {
+    var r = el('result_' + pid);
+    if (r) { r.textContent = msg; r.className = 'result ' + (cls || ''); }
+  }
+
+  document.addEventListener('click', function (ev) {
+    var save = ev.target.dataset.save, test = ev.target.dataset.test;
+
+    if (save) {
+      var updated = collectProfile(profilesById[save]);
+      showResult(save, 'saving…', 'busy');
+      api(BUTTONS, 'profiles/' + encodeURIComponent(save), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated)
+      }).then(function (saved) {
+        profilesById[save] = saved;
+        showResult(save, 'saved', 'ok');
+      }).catch(function (e) {
+        showResult(save, 'save failed: ' + e.message, 'err');
+      });
+    }
+
+    if (test) {
+      showResult(test, 'firing test scan…', 'busy');
+      api(BUTTONS, 'profiles/' + encodeURIComponent(test) + '/test', { method: 'POST' })
+        .then(function () {
+          var tries = 0;
+          var poll = setInterval(function () {
+            tries++;
+            api(BUTTONS, 'status').then(function (s) {
+              renderStatus(s);
+              if (!s.scanning && s.lastTrigger && s.lastTrigger.why === 'api:test') {
+                clearInterval(poll);
+                var lt = s.lastTrigger;
+                if (lt.ok) {
+                  showResult(test, (lt.noDocs ? 'no paper to scan' : 'scan complete') +
+                    ' (' + (lt.ms / 1000).toFixed(1) + 's)', 'ok');
+                } else {
+                  showResult(test, 'failed: ' + (lt.error || '?').slice(0, 150), 'err');
+                }
+              } else if (tries > 200) { // ~10 min ceiling, matches the daemon's own
+                clearInterval(poll);
+                showResult(test, 'gave up waiting for result', 'err');
+              }
+            });
+          }, 3000);
+        })
+        .catch(function (e) { showResult(test, 'could not start test: ' + e.message, 'err'); });
+    }
+  });
+
+  /* ---------------- boot ---------------- */
+
+  api(API, 'context').then(function (c) {
+    ctx = c;
+    device = c.devices[0];
+    features = device.features || {};
+    return loadProfiles();
+  }).catch(function (e) {
+    el('profiles').innerHTML = '<div class="empty">could not load scanner context: ' + e.message + '</div>';
+  });
+
+  loadStatus();
+  setInterval(loadStatus, 5000);
+})();
+</script>
+</body>
+</html>
