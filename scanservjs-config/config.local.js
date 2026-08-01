@@ -11,12 +11,27 @@ const { execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 
-const SMB = {
-  host: '__SMB_HOST__',     // e.g. 192.168.113.50
-  share: '__SMB_SHARE__',   // e.g. Scans - no leading/trailing slash
-  subdir: '__SMB_SUBDIR__', // e.g. Fuji - empty string for the share root
-  credentialsFile: '/root/.smb-credentials'
-};
+// Not /root - both this process and the button daemon run as user pi
+// (systemd units set User=pi), and /root is mode 0700, so pi cannot even
+// stat a file inside it. fs.existsSync() treats "permission denied" the same
+// as "not found", so a credentials file under /root would silently and
+// permanently look absent here, even if created correctly. Root ownership
+// was never protecting it from the one process that reads it anyway.
+const SMB_CREDENTIALS_FILE = '/home/pi/.smb-credentials';
+
+// Written by the settings page (Save button -> button daemon's
+// PUT /api/settings/smb -> this file). Read fresh on every scan rather than
+// once at startup, so editing it in the browser takes effect on the very
+// next scan with no restart.
+const SMB_SETTINGS_FILE = '/home/pi/scanner-buttons/settings/smb.json';
+
+function readSmbSettings() {
+  try {
+    return JSON.parse(fs.readFileSync(SMB_SETTINGS_FILE, 'utf8'));
+  } catch {
+    return { host: '', share: '', subdir: '' };
+  }
+}
 
 /**
  * Push one file to the SMB share via smbclient.
@@ -27,31 +42,37 @@ const SMB = {
  * disk. A failed transfer should be a retry, not a lost scan - and the local
  * copy staying put is exactly what makes that retry possible later.
  *
- * Auth mode is picked automatically: if /root/.smb-credentials exists, use
- * it; otherwise fall back to guest/anonymous (-N). This lets a guest-enabled
- * test share work with zero credential setup, and upgrades itself to
- * authenticated the moment a credentials file is created for a real share -
- * no code or config change needed either way.
+ * Auth mode is picked automatically: if SMB_CREDENTIALS_FILE exists, use it;
+ * otherwise fall back to guest/anonymous (-N). This lets a guest-enabled test
+ * share work with zero credential setup, and upgrades itself to authenticated
+ * the moment a credentials file is created for a real share - no code or
+ * config change needed either way.
  */
 function smbUpload(fileInfo) {
   return new Promise((resolve) => {
+    const smb = readSmbSettings();
+    if (!smb.host || !smb.share) {
+      console.log('[smb] no delivery target configured (see Settings page) - leaving file local only');
+      return resolve();
+    }
+
     const remoteName = path.basename(fileInfo.fullname);
     const cmds = [];
-    if (SMB.subdir) { cmds.push(`cd ${SMB.subdir}`); }
+    if (smb.subdir) { cmds.push(`cd ${smb.subdir}`); }
     cmds.push(`put "${fileInfo.fullname}" "${remoteName}"`);
 
-    const authArgs = fs.existsSync(SMB.credentialsFile)
-      ? ['-A', SMB.credentialsFile]
+    const authArgs = fs.existsSync(SMB_CREDENTIALS_FILE)
+      ? ['-A', SMB_CREDENTIALS_FILE]
       : ['-N'];
 
     execFile('/usr/bin/smbclient',
-      [`//${SMB.host}/${SMB.share}`, ...authArgs, '-c', cmds.join('; ')],
+      [`//${smb.host}/${smb.share}`, ...authArgs, '-c', cmds.join('; ')],
       { timeout: 60000 },
       (err, stdout, stderr) => {
         if (err) {
           console.error(`[smb] upload failed for ${fileInfo.name}: ${(stderr || err.message).trim()}`);
         } else {
-          console.log(`[smb] uploaded ${fileInfo.name} -> //${SMB.host}/${SMB.share}${SMB.subdir ? '/' + SMB.subdir : ''}`);
+          console.log(`[smb] uploaded ${fileInfo.name} -> //${smb.host}/${smb.share}${smb.subdir ? '/' + smb.subdir : ''}`);
         }
         resolve();
       });

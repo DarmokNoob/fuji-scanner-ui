@@ -149,6 +149,44 @@ function writeProfile(id, profile) {
   return profile;
 }
 
+/* ----------------------------------------------------------- app settings */
+
+// Non-secret settings editable from the browser (Save button -> PUT here ->
+// config.local.js reads the same file at scan time). The SMB password never
+// goes through this: it lives only in CONFIG.smbCredentialsFile, created by
+// hand over SSH, and this API only ever reports whether that file exists.
+const SETTINGS_FILE = process.env.SETTINGS_FILE ||
+  path.join(path.dirname(CONFIG.profileDir), 'settings', 'smb.json');
+
+const SETTINGS_DEFAULTS = { host: '', share: '', subdir: '' };
+
+function readSettings() {
+  try {
+    return Object.assign({}, SETTINGS_DEFAULTS, JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')));
+  } catch {
+    return Object.assign({}, SETTINGS_DEFAULTS);
+  }
+}
+
+function writeSettings(patch) {
+  fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
+  const merged = Object.assign(readSettings(), patch);
+  const tmp = SETTINGS_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(merged, null, 2) + '\n');
+  fs.renameSync(tmp, SETTINGS_FILE);
+  return merged;
+}
+
+// /home/pi/.smb-credentials, NOT /root - both scanservjs and this daemon run
+// as user pi (systemd units set User=pi), and /root is mode 0700, so pi
+// cannot even stat a file inside it. fs.existsSync() swallows permission
+// errors the same way as "not found", so a credentials file placed under
+// /root would silently and permanently look absent to this code, even if it
+// existed and was created correctly. There's no real security loss moving it:
+// root ownership was never actually protecting it from the one process that
+// reads it, which runs as pi either way.
+const SMB_CREDENTIALS_FILE = process.env.SMB_CREDENTIALS_FILE || '/home/pi/.smb-credentials';
+
 /* --------------------------------------------------------------- sensors */
 
 const SENSOR_RE = /^\s+--([a-z0-9-]+)\[=\(yes\|no\)\]\s+\[(yes|no)\]/;
@@ -519,6 +557,26 @@ const server = http.createServer(async (req, res) => {
     // safe to query even while watching is off.
     if (req.method === 'GET' && seg[1] === 'system') {
       return send(res, 200, await systemHealth());
+    }
+
+    // GET api/settings/smb
+    if (req.method === 'GET' && seg[1] === 'settings' && seg[2] === 'smb') {
+      const s = readSettings();
+      s.credentialsPresent = fs.existsSync(SMB_CREDENTIALS_FILE);
+      return send(res, 200, s);
+    }
+
+    // PUT api/settings/smb - host/share/subdir only, never the password
+    if (req.method === 'PUT' && seg[1] === 'settings' && seg[2] === 'smb') {
+      const body = await readBody(req);
+      const saved = writeSettings({
+        host: String(body.host || ''),
+        share: String(body.share || ''),
+        subdir: String(body.subdir || '')
+      });
+      log(`SMB settings updated: //${saved.host}/${saved.share}${saved.subdir ? '/' + saved.subdir : ''}`);
+      saved.credentialsPresent = fs.existsSync(SMB_CREDENTIALS_FILE);
+      return send(res, 200, saved);
     }
 
     // GET api/profiles

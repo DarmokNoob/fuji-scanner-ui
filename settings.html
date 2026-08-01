@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>Scanner Button Settings</title>
+<title>Settings</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; }
 
@@ -93,7 +93,7 @@
 <script src="nav.js" data-active="settings"></script>
 <div class="wrap">
 
-  <h1>Scanner button settings</h1>
+  <h1>Settings</h1>
 
   <div class="card">
     <h2>Scanner status</h2>
@@ -103,6 +103,25 @@
     </div>
   </div>
 
+  <div class="card">
+    <h2>Scan delivery (SMB)</h2>
+    <div class="desc">
+      Every completed scan - from any UI, or the button once it's watching again - is pushed
+      here automatically. Leave Host blank to keep scans local only.
+    </div>
+    <div class="grid">
+      <label><span>Host</span><input type="text" id="smb_host" placeholder="192.168.1.50"></label>
+      <label><span>Share</span><input type="text" id="smb_share" placeholder="Scans"></label>
+      <label><span>Subfolder (optional)</span><input type="text" id="smb_subdir" placeholder="Fuji"></label>
+    </div>
+    <div class="row">
+      <button class="primary" id="smb_save">Save</button>
+    </div>
+    <div class="result" id="smb_result"></div>
+    <div class="desc" id="smb_credstatus" style="margin-top:12px"></div>
+  </div>
+
+  <h1 style="margin-top:6px">Button profiles</h1>
   <div id="profiles"><div class="empty">loading profiles…</div></div>
 
 </div>
@@ -190,6 +209,43 @@
       });
   }
   el('refreshStatus').addEventListener('click', loadStatus);
+
+  /* ---------------- SMB delivery ---------------- */
+
+  function loadSmbSettings() {
+    return api(BUTTONS, 'settings/smb').then(function (s) {
+      el('smb_host').value = s.host || '';
+      el('smb_share').value = s.share || '';
+      el('smb_subdir').value = s.subdir || '';
+      el('smb_credstatus').innerHTML = s.credentialsPresent
+        ? '<span style="color:var(--ok)">Credentials file found - authenticating as that user.</span>'
+        : 'No credentials file - connecting as guest/anonymous. See smb-credentials.example ' +
+          'in the repo to add real credentials for a private share (never entered here).';
+    }).catch(function (e) {
+      el('smb_credstatus').innerHTML = friendlyError(e);
+    });
+  }
+
+  el('smb_save').addEventListener('click', function () {
+    el('smb_result').textContent = 'saving…';
+    el('smb_result').className = 'result busy';
+    api(BUTTONS, 'settings/smb', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        host: el('smb_host').value.trim(),
+        share: el('smb_share').value.trim(),
+        subdir: el('smb_subdir').value.trim()
+      })
+    }).then(function () {
+      el('smb_result').textContent = 'saved — takes effect on the next scan';
+      el('smb_result').className = 'result ok';
+      return loadSmbSettings();
+    }).catch(function (e) {
+      el('smb_result').textContent = 'save failed: ' + friendlyError(e);
+      el('smb_result').className = 'result err';
+    });
+  });
 
   /* ---------------- profile form ---------------- */
 
@@ -386,6 +442,7 @@
   });
 
   loadStatus();
+  loadSmbSettings();
   setInterval(loadStatus, 5000);
 })();
 </script>
