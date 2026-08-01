@@ -132,7 +132,9 @@
     return fetch(base + path, opts).then(function (r) {
       if (!r.ok) {
         return r.text().then(function (t) {
-          throw new Error(r.status + ' ' + (t || r.statusText).slice(0, 200));
+          var e = new Error(r.status + ' ' + (t || r.statusText).slice(0, 200));
+          e.status = r.status;
+          throw e;
         });
       }
       var ct = r.headers.get('content-type') || '';
@@ -140,9 +142,33 @@
     });
   }
 
+  // Fetched error bodies are untrusted (nginx's own error pages, e.g. 502)
+  // and must never be interpolated into innerHTML raw - doing so previously
+  // rendered nginx's actual <h1>502 Bad Gateway</h1> markup as real DOM
+  // instead of showing it as text.
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function friendlyError(e) {
+    if (e.status === 502 || e.status === 503 || e.status === 504) {
+      return 'button daemon is not running';
+    }
+    return escapeHtml(e.message);
+  }
+
   /* ---------------- daemon status ---------------- */
 
   function renderStatus(s) {
+    if (!s.watching) {
+      el('daemonStatus').innerHTML =
+        '<div class="empty">Button watching is currently disabled - the daemon wedged the ' +
+        'scanner twice under sustained polling and is off pending a redesign. Profile editing ' +
+        'and test-fire below still work; physical button presses are not detected right now.</div>';
+      return;
+    }
     var sn = s.sensors || {};
     var yn = function (v) { return '<span class="' + (v ? 'yes">yes' : 'no">no') + '</span>'; };
     el('daemonStatus').innerHTML =
@@ -160,7 +186,7 @@
     return api(BUTTONS, 'status')
       .then(renderStatus)
       .catch(function (e) {
-        el('daemonStatus').innerHTML = '<div class="empty">daemon unreachable: ' + e.message + '</div>';
+        el('daemonStatus').innerHTML = '<div class="empty">' + friendlyError(e) + '</div>';
       });
   }
   el('refreshStatus').addEventListener('click', loadStatus);
@@ -292,7 +318,7 @@
       profiles.forEach(function (p) { profilesById[p.id] = p; });
       el('profiles').innerHTML = profiles.map(profileCard).join('');
     }).catch(function (e) {
-      el('profiles').innerHTML = '<div class="empty">could not load profiles: ' + e.message + '</div>';
+      el('profiles').innerHTML = '<div class="empty">could not load profiles: ' + friendlyError(e) + '</div>';
     });
   }
 
@@ -356,7 +382,7 @@
     features = device.features || {};
     return loadProfiles();
   }).catch(function (e) {
-    el('profiles').innerHTML = '<div class="empty">could not load scanner context: ' + e.message + '</div>';
+    el('profiles').innerHTML = '<div class="empty">could not load scanner context: ' + escapeHtml(e.message) + '</div>';
   });
 
   loadStatus();

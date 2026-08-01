@@ -38,12 +38,29 @@
  *
  * A 90-sample run at 1/sec caused no wedging, versus hours of flat-out polling
  * that did. Slow polling is both sufficient and much gentler.
+ *
+ * ---------------------------------------------------------------------------
+ * Why the poll loop is opt-in (WATCH_BUTTON=1), separate from the HTTP server
+ * ---------------------------------------------------------------------------
+ * Even the gentle 1.5s rate above eventually wedged the SANE backend a second
+ * time, from a different cause than the first wedge - sustained polling over
+ * hours, not a fast rate. That needs a real redesign (most likely scanbd,
+ * which holds the device open once via libsane instead of repeatedly opening
+ * and closing it) before this loop should run unattended again.
+ *
+ * The HTTP server itself never touches the scanner on its own - it only spawns
+ * scanimage when something asks it to (the test-fire endpoint, which calls
+ * scanservjs's own /api/v1/scan - a single attempt, not a loop). So the server
+ * can run safely with the poll loop off, which is the default. This keeps the
+ * profile editor, status endpoint and system-health endpoint working while
+ * button detection stays disabled.
  */
 
 'use strict';
 
 const http = require('http');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 
@@ -53,6 +70,10 @@ const CONFIG = {
   scanservjs: process.env.SCANSERVJS_URL || 'http://127.0.0.1:8080',
   scanimage: process.env.SCANIMAGE || '/usr/bin/scanimage',
   profileDir: process.env.PROFILE_DIR || path.join(__dirname, 'profiles'),
+
+  // Off by default - see header. Set WATCH_BUTTON=1 only once the polling
+  // design has actually been reworked; until then this daemon is HTTP-API-only.
+  watchButton: process.env.WATCH_BUTTON === '1',
 
   // Single rate - the latch means fast polling buys nothing. See header.
   pollMs: 1500,
@@ -396,6 +417,52 @@ async function pollLoop() {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+/* ---------------------------------------------------------- system health */
+
+function diskFree() {
+  return new Promise((resolve) => {
+    execFile('df', ['-Pk', '/'], { timeout: 5000 }, (err, stdout) => {
+      if (err) { return resolve(null); }
+      const line = stdout.trim().split('\n')[1];
+      if (!line) { return resolve(null); }
+      const cols = line.trim().split(/\s+/);
+      resolve({
+        totalMB: Math.round(Number(cols[1]) / 1024),
+        usedMB: Math.round(Number(cols[2]) / 1024),
+        freeMB: Math.round(Number(cols[3]) / 1024),
+        usedPercent: Number(cols[4].replace('%', ''))
+      });
+    });
+  });
+}
+
+function cpuTempC() {
+  // Standard Raspberry Pi thermal sysfs path. Not present on non-Pi hardware,
+  // hence the try/catch - a missing file just means no reading, not an error.
+  try {
+    const raw = fs.readFileSync('/sys/class/thermal/thermal_zone0/temp', 'utf8');
+    return Math.round(Number(raw.trim()) / 100) / 10;
+  } catch {
+    return null;
+  }
+}
+
+async function systemHealth() {
+  const disk = await diskFree();
+  return {
+    loadavg: os.loadavg(),
+    cpuCount: os.cpus().length,
+    memTotalMB: Math.round(os.totalmem() / 1048576),
+    memFreeMB: Math.round(os.freemem() / 1048576),
+    osUptimeSec: Math.round(os.uptime()),
+    daemonUptimeSec: Math.round((Date.now() - state.startedAt) / 1000),
+    cpuTempC: cpuTempC(),
+    disk,
+    nodeVersion: process.version,
+    hostname: os.hostname()
+  };
+}
+
 /* ------------------------------------------------------------- http api */
 
 function send(res, code, body) {
@@ -436,6 +503,7 @@ const server = http.createServer(async (req, res) => {
     // GET api/status
     if (req.method === 'GET' && seg[1] === 'status') {
       return send(res, 200, {
+        watching: CONFIG.watchButton,
         sensors: state.sensors,
         scanning: state.scanning,
         deviceBusy: state.deviceBusy,
@@ -445,6 +513,12 @@ const server = http.createServer(async (req, res) => {
         lastTrigger: state.lastTrigger,
         uptimeSec: Math.round((Date.now() - state.startedAt) / 1000)
       });
+    }
+
+    // GET api/system - Pi health for the UI's Health page. No SANE calls, so
+    // safe to query even while watching is off.
+    if (req.method === 'GET' && seg[1] === 'system') {
+      return send(res, 200, await systemHealth());
     }
 
     // GET api/profiles
@@ -483,10 +557,14 @@ const server = http.createServer(async (req, res) => {
 server.listen(CONFIG.port, CONFIG.host, () => {
   log(`button daemon listening on ${CONFIG.host}:${CONFIG.port}`);
   log(`profiles: ${CONFIG.profileDir}`);
-  pollLoop().catch(e => {
-    console.error('poll loop died:', e);
-    process.exit(1);
-  });
+  if (CONFIG.watchButton) {
+    pollLoop().catch(e => {
+      console.error('poll loop died:', e);
+      process.exit(1);
+    });
+  } else {
+    log('button watching DISABLED (WATCH_BUTTON=1 to enable) - HTTP API only, no scanner polling');
+  }
 });
 
 process.on('SIGTERM', () => { log('shutting down'); server.close(() => process.exit(0)); });

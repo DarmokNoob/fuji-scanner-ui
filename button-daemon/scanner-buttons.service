@@ -10,11 +10,18 @@ Group=pi
 WorkingDirectory=/home/pi/scanner-buttons
 ExecStart=/usr/bin/node ./daemon.js
 Environment=PROFILE_DIR=/home/pi/scanner-buttons/profiles
+# Button-watching (repeated scanimage polling) is deliberately left off - it
+# has wedged the SANE backend twice from two different causes and needs a
+# redesign (likely scanbd) before running unattended again. The HTTP API
+# (profiles, status, system health, on-demand test-fire) runs regardless;
+# only continuous polling is gated. Set to 1 only once that redesign lands.
+Environment=WATCH_BUTTON=0
 Restart=always
 RestartSec=5
 
-# Polls the scanner constantly while paper is loaded; keep it out of the way
-# of the scan server and ImageMagick on a single-core board.
+# If WATCH_BUTTON is ever set to 1: this polls the scanner constantly while
+# paper is loaded, so keep it out of the way of the scan server and
+# ImageMagick on a single-core board.
 Nice=10
 
 [Install]

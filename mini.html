@@ -227,6 +227,16 @@
     });
   }
 
+  // Fetched error bodies are untrusted (nginx's own error pages, e.g. 502)
+  // and must never be interpolated into innerHTML raw - doing so previously
+  // rendered nginx's actual <h1>502 Bad Gateway</h1> markup as real DOM
+  // instead of showing it as text.
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
   function say(msg, cls) {
     var s = el('status');
     s.textContent = msg;
@@ -384,7 +394,7 @@
         }
       })
       .catch(function (e) {
-        el('vbody').innerHTML = '<div class="vnote">could not load: ' + e.message + '</div>';
+        el('vbody').innerHTML = '<div class="vnote">could not load: ' + escapeHtml(e.message) + '</div>';
       });
   }
 

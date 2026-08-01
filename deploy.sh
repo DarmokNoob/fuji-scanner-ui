@@ -1,5 +1,5 @@
 #!/bin/bash
-# Deploy mini.html to the scanner Pi.
+# Deploy the static UI pages to the scanner Pi.
 #
 # Destination is where scanservjs serves statics from: express.static('client')
 # resolves against the process working directory, which the systemd unit pins to
@@ -12,11 +12,20 @@ DEST="${SCANNER_DEST:-/home/pi/scanservjs/app-server/client}"
 
 cd "$(dirname "$0")"
 
-echo "deploying mini.html -> $HOST:$DEST/"
-scp -o BatchMode=yes mini.html "$HOST:$DEST/mini.html"
+# files.html / health.html join this list once they exist.
+CANDIDATES=(mini.html settings.html nav.js files.html health.html)
+PRESENT=()
+for f in "${CANDIDATES[@]}"; do
+  [ -f "$f" ] && PRESENT+=("$f")
+done
+
+echo "deploying ${PRESENT[*]} -> $HOST:$DEST/"
+scp -o BatchMode=yes "${PRESENT[@]}" "$HOST:$DEST/"
 
 echo "verifying over https…"
-ssh -o BatchMode=yes "$HOST" \
-  'curl -sk -o /dev/null -w "mini.html  status=%{http_code}  size=%{size_download}\n" https://127.0.0.1/mini.html'
+for f in "${PRESENT[@]}"; do
+  ssh -o BatchMode=yes "$HOST" \
+    "curl -sk -o /dev/null -w '  $f  status=%{http_code}  size=%{size_download}\n' https://127.0.0.1/$f"
+done
 
 echo "done — https://$HOST/mini.html"
