@@ -9,6 +9,7 @@
  */
 const { execFile } = require('child_process');
 const path = require('path');
+const fs = require('fs');
 
 const SMB = {
   host: '__SMB_HOST__',     // e.g. 192.168.113.50
@@ -25,6 +26,12 @@ const SMB = {
  * -successful scan into a reported failure even though the file exists on
  * disk. A failed transfer should be a retry, not a lost scan - and the local
  * copy staying put is exactly what makes that retry possible later.
+ *
+ * Auth mode is picked automatically: if /root/.smb-credentials exists, use
+ * it; otherwise fall back to guest/anonymous (-N). This lets a guest-enabled
+ * test share work with zero credential setup, and upgrades itself to
+ * authenticated the moment a credentials file is created for a real share -
+ * no code or config change needed either way.
  */
 function smbUpload(fileInfo) {
   return new Promise((resolve) => {
@@ -33,8 +40,12 @@ function smbUpload(fileInfo) {
     if (SMB.subdir) { cmds.push(`cd ${SMB.subdir}`); }
     cmds.push(`put "${fileInfo.fullname}" "${remoteName}"`);
 
+    const authArgs = fs.existsSync(SMB.credentialsFile)
+      ? ['-A', SMB.credentialsFile]
+      : ['-N'];
+
     execFile('/usr/bin/smbclient',
-      [`//${SMB.host}/${SMB.share}`, '-A', SMB.credentialsFile, '-c', cmds.join('; ')],
+      [`//${SMB.host}/${SMB.share}`, ...authArgs, '-c', cmds.join('; ')],
       { timeout: 60000 },
       (err, stdout, stderr) => {
         if (err) {

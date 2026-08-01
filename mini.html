@@ -364,7 +364,21 @@
         if (blobUrl) { URL.revokeObjectURL(blobUrl); }
         blobUrl = URL.createObjectURL(b);
         if (ext === 'pdf') {
-          el('vbody').innerHTML = '<iframe src="' + blobUrl + '"></iframe>';
+          // Mobile Chrome's built-in PDF renderer generally only activates on
+          // a top-level navigation - a blob: URL inside a nested <iframe>
+          // typically shows blank there, even though the exact same URL opens
+          // fine via window.open() or the address bar. Desktop Chrome doesn't
+          // have this restriction, but there's no reliable way to feature
+          // -detect it, so treat every browser as mobile and skip the iframe
+          // rather than ship something that silently fails on a phone.
+          el('vbody').innerHTML =
+            '<div class="vnote">PDF ready. Your browser may not preview PDFs ' +
+            'inside this overlay - tap below to open it.' +
+            '<div style="margin-top:14px"><button class="primary" id="vopen">Open PDF</button></div>' +
+            '</div>';
+          el('vopen').addEventListener('click', function () {
+            window.open(blobUrl, '_blank');
+          });
         } else {
           el('vbody').innerHTML = '<img src="' + blobUrl + '" alt="">';
         }
