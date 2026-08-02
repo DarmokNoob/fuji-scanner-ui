@@ -35,6 +35,12 @@ ssh -o BatchMode=yes "$HOST" '
   ls -l /usr/local/bin/scanimage-retry
 '
 
+echo "installing img2pdf (low-memory PDF assembly)…"
+ssh -o BatchMode=yes "$HOST" '
+  command -v img2pdf >/dev/null || sudo -n apt-get install -y -qq img2pdf
+  img2pdf --version
+'
+
 echo "installing config.local.js…"
 scp -q -o BatchMode=yes config.local.js "$HOST:$CFG/config.local.js"
 

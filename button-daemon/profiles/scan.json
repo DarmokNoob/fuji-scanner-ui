@@ -30,12 +30,17 @@
 
     "//pipeline": [
       "No OCR - tesseract is CPU-bound tesseract work that took 94s/page on",
-      "this hardware. Same JPEG-based PDF assembly the OCR pipeline used,",
-      "just without the tesseract stage. Local OCR is still selectable from",
-      "the Settings page's pipeline dropdown when specifically wanted; see",
-      "REMOTE-OCR-PLAN.md for the eventual off-Pi OCR design."
+      "this hardware. Also no ImageMagick 'convert @-' merge step - that step",
+      "requires every page decompressed in memory simultaneously and crashed",
+      "the whole Pi outright on a real 8-page scan (not just slow - a hard",
+      "reboot). This low-memory pipeline uses img2pdf instead, which embeds",
+      "already-compressed JPEG bytes directly; verified flat ~200-244MB memory",
+      "use on the same 8 real pages that crashed the old one. Local OCR is",
+      "still selectable from the Settings page's pipeline dropdown when",
+      "specifically wanted; see REMOTE-OCR-PLAN.md for the eventual off-Pi",
+      "OCR design."
     ],
-    "pipeline": "PDF (JPG | @:pipeline.high-quality)",
+    "pipeline": "PDF (JPG | @:pipeline.high-quality, low-memory)",
 
     "//batch": [
       "'none' runs scanimage without --batch, so it produces exactly one file",

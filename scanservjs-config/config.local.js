@@ -105,6 +105,37 @@ module.exports = {
     // 2 hours so a legitimately long batch gets a real completion response
     // instead of a false failure at exactly 10 minutes.
     config.timeout = 2 * 60 * 60 * 1000;
+
+    // Low-memory PDF pipeline using img2pdf instead of ImageMagick for the
+    // final assembly step. This exists because the stock "PDF (JPG | ...)"
+    // pipelines crashed this Pi outright on a real 8-page scan: their last
+    // step is `convert @- output.pdf`, which requires ImageMagick to hold
+    // every page decompressed in memory simultaneously to merge them - a
+    // 300dpi color page decompressed can be 25-35MB, so 8 pages meant 200MB+
+    // of working set on a 426MB board. Confirmed directly: reproducing that
+    // exact command with the real 8 pages from the crash failed identically;
+    // the whole system went down requiring a hard reboot.
+    //
+    // img2pdf embeds already-compressed JPEG bytes directly into the PDF
+    // container instead of decoding them - verified with those same 8 real
+    // pages: memory stayed flat around 200-244MB throughout (no spike, no
+    // swap thrashing), completed in ~14s, produced a correct 8-page PDF
+    // (page count confirmed by parsing the output, not just assumed from
+    // file size).
+    //
+    // Added via config.pipelines.push() - the sanctioned way to extend
+    // scanservjs's pipeline list (see config.default.js's own documented
+    // example) - so this doesn't replace or modify any stock pipeline,
+    // including the OCR ones, which stay exactly as they were and remain
+    // selectable whenever real OCR is specifically wanted.
+    config.pipelines.push({
+      extension: 'pdf',
+      description: 'PDF (JPG | @:pipeline.high-quality, low-memory)',
+      commands: [
+        'while read filename ; do convert -quality 92 $filename converted-$(date +%s.%N).jpg ; done && ls converted-*.jpg',
+        'xargs img2pdf -o scan-0000.pdf && ls scan-0000.pdf'
+      ]
+    });
   },
 
   /**
@@ -122,6 +153,13 @@ module.exports = {
       // a 50-sheet duplex stack at 600dpi is roughly half an hour of
       // ImageMagick. 300 is plenty for documents.
       fuji.features['--resolution'].default = 300;
+
+      // Make the low-memory pipeline the actual default too, not just an
+      // available option - the point is a scanner that just works reliably
+      // without remembering to pick the safe choice every time.
+      if (fuji.settings && fuji.settings.pipeline) {
+        fuji.settings.pipeline.default = 'PDF (JPG | @:pipeline.high-quality, low-memory)';
+      }
     }
   },
 

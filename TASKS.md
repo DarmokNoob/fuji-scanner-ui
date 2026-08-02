@@ -1,65 +1,58 @@
 # Open tasks — picking this back up later
 
-Two separate use cases, both currently blocked on the same root constraint: this Pi Zero W
-has 426MB RAM and no way to add more short of replacing the board. See
-`REMOTE-OCR-PLAN.md` for the full reasoning behind each item below.
+This Pi Zero W has 426MB RAM and no way to add more short of replacing the board. See
+`REMOTE-OCR-PLAN.md` for the fuller reasoning behind the memory work below.
 
-## Use case 1 — physical button: scan → forward → process elsewhere
+## Memory crash — RESOLVED 2026-08-02
 
-**Goal:** press the button, walk away, a stack of paper gets scanned and forwarded
-somewhere for later assembly/OCR/organizing. Speed and reliability matter more than an
-immediately-finished document.
+The stock `PDF (JPG | ...)` pipelines' final step, ImageMagick's `convert @-`, requires
+every page decompressed in memory simultaneously to merge them. This crashed the whole Pi
+outright on a real 8-page 300dpi color scan (hard reboot required, not just a slowdown).
 
-- [ ] Switch `button-daemon/profiles/scan.json`'s `pipeline` from
-      `"PDF (JPG | @:pipeline.high-quality)"` to `"JPG | @:pipeline.high-quality"`. Removes
-      the memory-hungry `convert @-` merge step entirely; scanservjs's own existing
-      multi-file handling zips per-page JPGs together automatically for a batch. Makes the
-      Pi's memory use constant regardless of stack size. **Not yet applied** - a one-line
-      config change, low risk, ready whenever.
-- [ ] `mini.html`/`files.html`'s file viewers don't know how to preview a `.zip` yet - will
-      just show as a plain download until either the remote worker exists to unpack it, or a
-      minimal "list what's inside" viewer gets added.
-- [ ] The actual remote OCR/assembly watcher itself - see `REMOTE-OCR-PLAN.md`'s open
-      questions (target host, watch mechanism, completion detection, idempotency). Nothing
-      built yet; needs Colin to provision the LXC and grant SSH access first.
+Fix: a new pipeline added via `config.local.js`'s `afterConfig()` (`config.pipelines.push()`,
+the sanctioned extension point - no scanservjs fork) using `img2pdf` for the merge step
+instead. `img2pdf` embeds already-compressed JPEG bytes directly into the PDF container
+rather than decoding them, so memory use no longer scales with page count. Also set as the
+actual default (not just an available option) via `afterDevices()`.
 
-## Use case 2 — phone/PC scanning: real, finished PDF on demand
+Verified twice with real hardware and real data, not just synthetic:
+1. Manual shell reproduction of the exact 8 pages that caused the original crash: memory
+   flat ~200-244MB, completed in ~14s, correct 8-page PDF (page count parsed from the
+   output, not assumed from file size).
+2. **Real physical button press**, end to end, no manual steps: scanbd → button daemon →
+   scanservjs → img2pdf pipeline → SMB delivery. Peak memory 268MB (of 426MB total), swap
+   grew only modestly (83MB→107MB) and settled back to 167MB used afterward - no runaway
+   growth, no crash. Output confirmed: a real 8-page, 30MB PDF, correct page count.
 
-**Goal:** scan a multi-page document from the phone/PC UI and get back an actual, usable
-PDF - not a zip to unpack later. Some patience is fine; an outright failure isn't.
+Both `button-daemon/profiles/scan.json` (the button's own profile) and
+`scanservjs-config/config.local.js`'s default now point at
+`"PDF (JPG | @:pipeline.high-quality, low-memory)"`. `scanservjs-config/deploy.sh` installs
+`img2pdf` automatically now, unconditionally (same treatment as the scanimage-retry
+wrapper) - it's required by the default pipeline regardless of whether SMB is configured.
+Local OCR remains selectable from the Settings pipeline dropdown, unchanged, for whoever
+specifically wants a text layer and is fine trading the extra tesseract time for it.
 
-**The open risk, stated plainly:** with the current pipeline (ImageMagick's `convert @-`),
-there is a real page-count ceiling above which this doesn't just get slow - it can fail
-outright (OOM, or the kind of full system hang seen tonight), because assembly requires
-holding every page decompressed in memory simultaneously. Tonight's crash (8 pages, 300dpi
-color) was confounded by an unrelated USB power backfeed issue, so there's no clean number
-for exactly where the ceiling sits - only that 8 pages at that resolution was already
-close to or past it.
+## Still open / lower priority
 
-Two independent ideas to actually raise that ceiling, neither built or verified yet:
-
-- [ ] **Lower default resolution/mode for phone-initiated scans specifically** (e.g.
-      Lineart/Gray instead of Color, or 200dpi instead of 300 for non-photo documents).
-      Cuts per-page memory substantially; likely the single easiest win, since most
-      scanned documents don't need full color at high DPI. Doesn't require new tooling,
-      just different defaults for this specific workflow vs. the button's.
-- [ ] **Investigate `img2pdf` as a replacement for the final `convert @-` step**, specifically
-      for the "phone wants a real PDF" pipeline. It wraps existing JPEG bytes into a PDF
-      container without fully re-decompressing each page the way ImageMagick's general
-      -purpose `convert` does - in principle much lighter on memory for exactly this job. **Not
-      verified on this hardware** - needs a real test (is it packaged for Debian/armhf?
-      what's its actual peak memory use assembling N pages here?) before trusting it.
-      Would need its own custom pipeline entry via `config.local.js`'s `afterConfig()` /
-      `config.pipelines` override (the same sanctioned extension point already used for
-      everything else here) - not a scanservjs fork.
-- [ ] If neither of the above raises the ceiling enough: a soft cap that auto-splits a very
-      large batch into several smaller PDFs instead of one, or a UI warning that estimates
-      safe stack size from the chosen resolution/mode before scanning. Fallback, not the
-      first thing to try.
+- [ ] **img2pdf + ocrmypdf combo pipeline** - a variant that runs `ocrmypdf` (non-destructive
+      text-layer overlay) on top of the img2pdf-assembled PDF, getting both a real
+      searchable PDF *and* the low-memory merge step. Not built - worth a line here for
+      later rather than scope-creeping into it now. Would need its own
+      `config.pipelines.push()` entry, same pattern as the low-memory pipeline above.
+- [ ] `mini.html`/`files.html`'s file viewers don't know how to preview a `.zip` yet -
+      relevant only if a workflow ever produces one (the img2pdf fix means the button/phone
+      paths now both produce a real PDF directly, so this is lower priority than before).
+- [ ] The remote OCR/assembly watcher for off-Pi processing - see `REMOTE-OCR-PLAN.md`'s
+      open questions (target host, watch mechanism, completion detection, idempotency).
+      Nothing built yet; needs Colin to provision the LXC and grant SSH access first. Less
+      urgent now that the local pipeline no longer crashes, but still relevant if OCR on
+      every scan is ever wanted without the per-page tesseract cost on this hardware.
+- [ ] Softer safety net for even larger batches than tested (8 pages verified; unknown
+      exactly where a new ceiling sits with img2pdf, though it should scale far better since
+      memory no longer holds decompressed pages). Consider a UI warning or auto-split only
+      if a real batch is ever seen struggling - no evidence of need yet.
 - [ ] mini.html already has "keep counting, poll for the file" behavior for a dropped
-      request - worth confirming that still reads correctly as "be patient, it's working"
-      rather than looking stuck, once real batch sizes are being tested against the real
-      ceiling above.
+      request - unaffected by this fix, still worth keeping in mind for very long batches.
 
 ## Also still open (lower priority, unrelated to the RAM question)
 
