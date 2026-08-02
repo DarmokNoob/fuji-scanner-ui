@@ -94,7 +94,8 @@ import json,sys
 c = json.load(sys.stdin)
 for d in c[\"diagnostics\"]:
     print(\"  \", \"OK \" if d[\"success\"] else \"BAD\", d[\"message\"])
-print(\"   resolution default:\", c[\"devices\"][0][\"features\"][\"--resolution\"][\"default\"])
+fuji = next((d for d in c[\"devices\"] if \"fujitsu\" in d[\"id\"]), None)
+print(\"   fujitsu resolution default:\", fuji[\"features\"][\"--resolution\"][\"default\"] if fuji else \"NOT FOUND\")
 "
 '
 echo "done"

@@ -97,7 +97,10 @@ module.exports = {
    * @param {ScanDevice[]} devices
    */
   afterDevices(devices) {
-    const fuji = devices.filter(d => d.id.startsWith('fujitsu:'))[0];
+    // Substring, not startsWith: the Fujitsu is now routed as
+    // net:localhost:fujitsu:... through scanbd's broker so its button can be
+    // polled without locking scanservjs out of the device.
+    const fuji = devices.filter(d => d.id.includes('fujitsu'))[0];
     if (fuji && fuji.features['--resolution']) {
       // 300 rather than the scanner's 600 default. Resolution dominates cost on
       // this hardware: 4x the pixels means 4x the CPU, RAM, temp disk and

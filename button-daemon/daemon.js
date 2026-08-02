@@ -301,7 +301,16 @@ async function resolveDevice(profile) {
   if (profile.deviceId) { return profile.deviceId; }
   const ctx = await apiRequest('GET', '/api/v1/context');
   if (!ctx.devices || !ctx.devices.length) { throw new Error('no scanner in context'); }
-  return ctx.devices[0].id;
+
+  // devices[0] is not a stable default: enumeration order depends on which
+  // SANE backends happen to answer first, and changed under us the moment
+  // the Fujitsu started being routed through the net backend (net:localhost:
+  // fujitsu:...) for scanbd - it dropped from index 0 to index 1 behind the
+  // Epson's escl entry. A profile with no deviceId is meant for whichever
+  // local button-capable scanner this box has, so prefer a fujitsu match by
+  // substring over blind positional indexing.
+  const fuji = ctx.devices.find(d => d.id.includes('fujitsu'));
+  return (fuji || ctx.devices[0]).id;
 }
 
 async function trigger(profile, why) {

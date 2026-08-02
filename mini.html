@@ -272,6 +272,14 @@
   // changes.
   function prettyDeviceName(d) {
     var id = d.id;
+    // Routed through scanbd's broker (net:HOST:realid) so its physical
+    // button can be polled without locking scanservjs out of the device.
+    // Strip the wrapper and format the real id underneath, same as a direct
+    // USB entry, with a note of why it's different.
+    if (id.indexOf('net:') === 0) {
+      var afterNet = id.split(':').slice(2).join(':');
+      return prettyDeviceName({ id: afterNet, name: d.name }) + ' (via scanbd)';
+    }
     if (id.indexOf('fujitsu:') === 0) {
       var p = id.split(':');
       return (p[1] || id) + ' (USB)';
@@ -598,7 +606,13 @@
 
       var savedId = null;
       try { savedId = localStorage.getItem(DEVICE_KEY); } catch { /* private mode etc */ }
-      device = c.devices.filter(function (d) { return d.id === savedId; })[0] || c.devices[0];
+      // devices[0] isn't a stable default - enumeration order depends on
+      // which SANE backend answers first, and the Fujitsu moved from index 0
+      // to 1 the moment it started being routed through the net backend for
+      // scanbd. Prefer it by substring match over blind positional indexing.
+      var byId = c.devices.filter(function (d) { return d.id === savedId; })[0];
+      var byFuji = c.devices.filter(function (d) { return d.id.indexOf('fujitsu') > -1; })[0];
+      device = byId || byFuji || c.devices[0];
       features = device.features || {};
 
       el('dot').className = 'dot up';
