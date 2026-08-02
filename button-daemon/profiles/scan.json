@@ -1,7 +1,7 @@
 {
   "id": "scan",
   "label": "Scan button",
-  "description": "Physical Scan button on the ScanSnap. Duplex, 300 dpi, searchable PDF.",
+  "description": "Physical Scan button on the ScanSnap. Duplex, 300 dpi, color, fast (no OCR). Local OCR remains available manually via the Settings pipeline dropdown; a real 8-page OCR batch took 12.5 minutes on this hardware, so it isn't the default.",
   "enabled": true,
   "sensor": "--scan",
 
@@ -17,7 +17,7 @@
   "request": {
     "params": {
       "source": "ADF Duplex",
-      "mode": "Lineart",
+      "mode": "Color",
       "resolution": 300,
       "left": 0,
       "top": 0,
@@ -27,7 +27,15 @@
       "pageHeight": 279.3
     },
     "filters": [],
-    "pipeline": "@:pipeline.ocr | PDF (JPG | @:pipeline.high-quality)",
+
+    "//pipeline": [
+      "No OCR - tesseract is CPU-bound tesseract work that took 94s/page on",
+      "this hardware. Same JPEG-based PDF assembly the OCR pipeline used,",
+      "just without the tesseract stage. Local OCR is still selectable from",
+      "the Settings page's pipeline dropdown when specifically wanted; see",
+      "REMOTE-OCR-PLAN.md for the eventual off-Pi OCR design."
+    ],
+    "pipeline": "PDF (JPG | @:pipeline.high-quality)",
 
     "//batch": [
       "'none' runs scanimage without --batch, so it produces exactly one file",
