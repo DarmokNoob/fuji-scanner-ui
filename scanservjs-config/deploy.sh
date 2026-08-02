@@ -11,7 +11,7 @@
 # JSON on first deploy, without ever overwriting a value you've since changed
 # in the browser:
 #
-#   SMB_HOST=192.168.113.50 SMB_SHARE=Scans SMB_SUBDIR=Fuji ./deploy.sh
+#   SMB_HOST=192.0.2.50 SMB_SHARE=Scans SMB_SUBDIR=Fuji ./deploy.sh
 #
 # The credentials file at /home/pi/.smb-credentials is never touched here -
 # see smb-credentials.example. Create it yourself once; this script only

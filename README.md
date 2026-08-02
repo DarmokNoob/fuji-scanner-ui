@@ -181,7 +181,7 @@ finishes, from any UI or the button daemon, so delivery logic lives in one place
 
 ```sh
 cd scanservjs-config
-SMB_HOST=192.168.1.50 SMB_SHARE=Scans SMB_SUBDIR=Fuji ./deploy.sh
+SMB_HOST=192.0.2.50 SMB_SHARE=Scans SMB_SUBDIR=Fuji ./deploy.sh
 ```
 
 Omit the env vars and it deploys with SMB left as placeholders — scans still work, delivery

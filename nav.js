@@ -19,6 +19,12 @@
     { id: 'health', label: 'Health', href: 'health.html' }
   ];
 
+  // Not one of ours - the original scanservjs Vue app, kept around for
+  // preview/crop-region selection this suite doesn't have. Opens in a new
+  // tab and gets a visual break so it doesn't read as another page in this
+  // set.
+  var EXTERNAL = { label: 'Full scanservjs UI', href: 'index.html' };
+
   var script = document.currentScript;
   var active = script ? script.dataset.active : '';
 
@@ -55,6 +61,8 @@
     '}',
     '#nav-drawer a.active { color: var(--accent, #b4272b); font-weight: 700; }',
     '#nav-drawer a:hover { background: var(--bg, #f4f5f7); }',
+    '#nav-drawer .nav-divider { margin: 8px 20px; border-top: 1px solid var(--line, #d9dce1); }',
+    '#nav-drawer .nav-external { color: var(--muted, #61676f); font-size: 13px; }',
     '/* Body content starts clear of the fixed toggle button */',
     'body { padding-top: 52px; }'
   ].join('\n');
@@ -73,7 +81,10 @@
   drawer.innerHTML = PAGES.map(function (p) {
     return '<a href="' + p.href + '"' +
            (p.id === active ? ' class="active"' : '') + '>' + p.label + '</a>';
-  }).join('');
+  }).join('') +
+    '<div class="nav-divider"></div>' +
+    '<a class="nav-external" href="' + EXTERNAL.href + '" target="_blank" rel="noopener">' +
+      EXTERNAL.label + ' ↗</a>';
 
   function open() { scrim.classList.add('open'); drawer.classList.add('open'); }
   function close() { scrim.classList.remove('open'); drawer.classList.remove('open'); }
