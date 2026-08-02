@@ -1,20 +1,37 @@
 # fuji-scanner-ui
 
-A single-file, dependency-free web UI for a Fujitsu ScanSnap S1500 running behind
-[scanservjs](https://github.com/sbs20/scanservjs) on a Raspberry Pi Zero W.
+A lightweight web UI, physical scan-button automation, and automatic SMB delivery for a
+Fujitsu ScanSnap S1500 running behind [scanservjs](https://github.com/sbs20/scanservjs) on a
+Raspberry Pi Zero W.
 
-No npm, no build step, no framework. One HTML file with inline CSS and JS that talks
-directly to the scanservjs REST API. Open it, read it, change it.
+## Why this exists
 
-## Why
+The goal was a scanner appliance, not a scanner-plus-laptop workflow: load a stack of paper
+into a ScanSnap sitting on a Pi Zero W, press the physical button, and have a duplex,
+searchable-or-not, multi-page document land automatically on network storage — no browser,
+no app, nothing to babysit. [scanservjs](https://github.com/sbs20/scanservjs) is the right
+foundation for this (a solid, actively-maintained REST API in front of SANE), but it ships
+one browser UI and no hardware-button support, and that UI is an 800 KB JS + 354 KB CSS
+Vue/Vuetify bundle — heavy for a single-core ARMv6 board, and for a mobile-first "just
+scan on my phone real quick" use case.
 
-The stock scanservjs UI works, but it's an 800 KB JS + 354 KB CSS Vue/Vuetify bundle on a
-single-core ARMv6 board, and it hides useful detail — a 504 from the reverse proxy showed up
-as an unexplained toast in the corner. This does less, shows more, and has nothing in its
-supply chain.
+So this project adds, rather than replaces:
 
-It is deployed *alongside* the stock UI rather than replacing it, so the Vue app stays
-available for preview and crop-region selection until this covers those.
+- **A single-file, no-build web UI** (`mini.html` + a small suite of companion pages) that
+  talks directly to scanservjs's existing REST API. No npm, no framework, nothing in its
+  supply chain to audit beyond what's in the files themselves.
+- **Physical button support**, via [`scanbd`](https://github.com/wolfmanx/scanbd) — the
+  actual hard part of this project. Getting a hardware button to reliably trigger a scan
+  without breaking normal scanning, or wedging the scanner outright, took real debugging;
+  see [Button daemon + scanbd](#button-daemon--scanbd) below for what that cost and why the
+  obvious approaches (repeatedly polling the sensor directly) don't work.
+- **Automatic delivery** (SMB today, more later) so a finished scan doesn't sit on a Pi
+  that was never meant to store anything.
+
+scanservjs itself is never modified — every piece of customization goes through its own
+sanctioned extension point (`config.local.js`), so none of this needs re-patching on a
+version upgrade. The stock Vue UI stays installed and linked from the nav menu, since it
+still does things this suite doesn't (image preview, crop-region selection).
 
 ## Deploy
 
