@@ -216,8 +216,14 @@
     box.innerHTML = files.map(function (f) {
       var n = encodeURIComponent(f.name);
       var when = f.lastModified ? new Date(f.lastModified).toLocaleString() : '';
-      var isImg = /\.(jpe?g|png|tiff?)$/i.test(f.name);
-      var thumb = isImg
+      // scanservjs's own thumbnail endpoint (api.js readThumbnail()) rasterizes
+      // a real preview for anything except .zip - including PDF, via
+      // ImageMagick's `convert file.pdf[0] ...`. This used to only request a
+      // thumbnail for jpg/png/tiff, so every PDF silently rendered an <img>
+      // with no src at all (blank box, no request, no error) even though the
+      // endpoint handles PDFs fine - confirmed directly against the server.
+      var hasThumb = !/\.zip$/i.test(f.name);
+      var thumb = hasThumb
         ? '<img class="thumb" src="' + API + 'files/' + n + '/thumbnail" alt="" loading="lazy" data-view="' + f.name + '">'
         : '<img class="thumb" alt="" data-view="' + f.name + '">';
       return '<div class="file">' + thumb +

@@ -315,6 +315,16 @@ async function resolveDevice(profile) {
 }
 
 async function trigger(profile, why) {
+  // Counts every real hardware press this daemon was told about, including
+  // ones rejected below (already scanning) - this is now the only meaningful
+  // "presses seen" signal. It used to be incremented inside pollLoop() as it
+  // read the latch directly, but that loop is permanently retired in favour
+  // of scanbd (see this file's header) and was never touched again, so the
+  // counter silently stayed at 0 forever regardless of how many real presses
+  // came through scanbd. Manual UI test-fires (why: 'api:test') deliberately
+  // don't count - they aren't a physical press.
+  if (why.startsWith('hardware:')) { state.presses++; }
+
   if (state.scanning) {
     warn(`trigger ignored (${why}): a scan is already running`);
     return;
@@ -672,17 +682,26 @@ const server = http.createServer(async (req, res) => {
       // never runs anymore now that scanbd does detection - so it was
       // completely unenforced here. And this endpoint IS the real button's
       // production path too (scanbd's action script calls it directly), so
-      // an empty-ADF press was reaching the scan pipeline regardless.
+      // an empty-ADF press was reaching the scan pipeline regardless. This
+      // pre-check was added to close that gap for manual UI test-fires.
       //
-      // Checking the sensor up front, rather than pattern-matching whatever
-      // error text an empty scan eventually produces: that text isn't
-      // stable. batch mode's empty-ADF failure turned out to be completely
-      // different from the old single-shot one ("convert: no images
-      // defined" from an empty file list, not scanimage's own "out of
-      // documents") - a new pipeline can silently invalidate that matching
-      // again. Checking the actual sensor sidesteps needing to keep
-      // guessing at new failure text every time something upstream changes.
-      if (p.requirePaper !== false) {
+      // It is deliberately skipped for real hardware presses (why starts
+      // with "hardware:"). scanbd now holds the device open continuously to
+      // poll it (see /etc/scanbd/scanbd.conf's 500ms poll timeout), so this
+      // daemon's own scanimage -A read constantly contends with scanbd's own
+      // read of the exact same device. In testing this contention caused two
+      // real problems on every single physical press: the read usually just
+      // failed outright (logged, harmless), but sometimes blocked for
+      // several real seconds before timing out - adding several seconds of
+      // dead time between pressing the button and the scan actually
+      // starting, for a check whose only job was to skip scanning an empty
+      // ADF slightly faster. That's not worth the delay: trigger()'s exit
+      // -code-7 handling already treats an empty ADF as a benign non-event,
+      // so a hardware press with no paper still fails safely, just via the
+      // scan attempt itself rather than a pre-check. A manual UI test-fire
+      // is not time-critical the same way, so it keeps the up-front check.
+      const why = url.searchParams.get('why') || 'api:test';
+      if (p.requirePaper !== false && !why.startsWith('hardware:')) {
         try {
           const deviceId = await resolveDevice(p);
           const sensors = await readSensors(deviceId);
@@ -699,7 +718,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      trigger(p, url.searchParams.get('why') || 'api:test');
+      trigger(p, why);
       return send(res, 202, { accepted: true, profile: p.id });
     }
 
