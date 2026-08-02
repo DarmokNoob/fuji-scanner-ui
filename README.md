@@ -58,49 +58,79 @@ hardware — 4× the pixels means 4× the CPU, RAM, temp disk and transfer. Meas
 `convert` on a 300 dpi page takes 4.5 s, so a 50-sheet duplex stack at 600 dpi is roughly
 half an hour of ImageMagick. 300 is plenty for documents.
 
-## Button daemon
+## Button daemon + scanbd
 
-`button-daemon/` polls the scanner's SANE sensors and fires a configured scan when the
-physical Scan button is pressed. It also serves a small JSON API so the UI can edit button
-profiles. No dependencies — Node stdlib only.
+Physical button detection is handled by **`scanbd`**, a purpose-built daemon that opens the
+scanner once via `libsane` and polls it internally, rather than repeatedly spawning
+`scanimage`. `button-daemon/` no longer does any polling itself — it's now purely an HTTP
+API (profiles, settings, system health) plus a trigger endpoint that `scanbd` calls on a
+real press. No dependencies in either piece — Node stdlib only, `scanbd` from Debian's
+package repos.
 
 ```sh
 cd button-daemon && ./deploy.sh
 ```
 
-### Why it polls slowly — and why that was not obvious
+### Why not just poll it ourselves — two different failure modes
 
-The button sensor is a **latch, not a level**. It is set by a press and cleared by being
-read. This is the single most important fact about the hardware, and getting it wrong cost
-a wedged scanner and a reboot.
+The first design polled `scanimage -A` directly, on the theory the button emits a ~150 ms
+pulse (fast polling showed `scan=yes` then `scan=no` ~150 ms later across nine presses).
+That theory was wrong: polling at 1/sec caught 4 presses out of 4 (a true 150 ms pulse
+would be caught ~10% of the time), and holding the button for 5 seconds produced one high
+sample, not five. **The sensor is a latch, not a level** — set by a press, cleared by
+being read. The `no` 150 ms later was the previous read consuming the latch, not the pulse
+ending.
 
-The misleading evidence came first. Fast polling showed `scan=yes` followed by `scan=no`
-about 150 ms later, across nine presses (142–167 ms). That reads exactly like a 150 ms
-pulse, and implies you must sample ≥10×/sec to catch one.
+That fixed the *first* wedge (fast polling burned ~32% of a core and eventually broke the
+SANE backend outright). But even a conservative 1.5 s poll rate **wedged the scanner a
+second time**, from sustained runtime rather than rate — proof that repeatedly
+opening/closing the device via `scanimage` is the wrong approach at any interval, not just
+a tuning problem.
 
-Sampling that fast was a disaster:
+### scanbd — three real bugs found getting it working, not just config
 
-- ~32% of one ARMv6 core, since each read spawns `scanimage` at ~0.097 s
-- the exclusive SANE device held ~10% of the time, so roughly 1 in 10 UI-initiated scans
-  failed with `open of device failed: Invalid argument`
-- and after sustained polling the fujitsu backend wedged completely — every open failed
-  and `scanimage -L` stopped listing the scanner. Only a reboot cleared it.
+1. **`scanbd` crashed on its own device enumeration** the moment more than one SANE device
+   was visible (the Fujitsu over USB, the Epson over eSCL and AirScan):
+   `Can't open device escl:ScanSnap S1500:64333` — an obviously malformed hybrid string.
+   Root cause: `scanbd` reads its **own separate** `/etc/scanbd/dll.conf`
+   (`SANE_CONFIG_DIR=/etc/scanbd`), entirely independent of `/etc/sane.d/`. Every fix
+   attempted against the system-wide SANE config had zero effect until this was found —
+   commenting `escl`/`airscan` out of `/etc/scanbd/dll.conf` specifically fixed it, with no
+   need to hide those scanners from the rest of the system.
 
-Two later experiments overturned the pulse theory:
+2. **`scanbd` holding the device breaks direct scanning.** Once it owns the Fujitsu for
+   polling, `scanservjs` can no longer open it directly — confirmed by testing a real scan,
+   which failed while `scanbd` ran and succeeded the instant it stopped. This is documented
+   `scanbd` behaviour, not a bug: local scans are expected to go through its broker,
+   `scanbm`, over the SANE network protocol, so `scanbd` can suspend its own polling for the
+   scan's duration. Wired per its own README: `/etc/sane.d/saned.conf` and `net.conf` get
+   `localhost`, and the direct `fujitsu` entry is removed from `/etc/sane.d/dll.conf` so
+   `scanservjs` can never bypass the broker and re-trigger the same contention. `escl` and
+   `airscan` stay in that file untouched — network protocols have no exclusive-device
+   problem to solve, only the USB device needed rerouting. Verified with 8 back-to-back
+   scans through the resulting `net:localhost:fujitsu:ScanSnap S1500:64333` id while
+   `scanbd` polled throughout — all 8 succeeded.
 
-- Polling at **1/sec caught 4 presses out of 4**. A true 150 ms pulse would be caught ~10%
-  of the time; 4/4 is a 1-in-10,000 coincidence.
-- **Holding the button for 5 seconds produced one high sample, not five.**
+3. **The device id and its position in the list both changed** once routed through the
+   broker — the Fujitsu dropped from index 0 to 1 (behind the Epson's `escl` entry), and
+   its id gained a `net:localhost:` prefix. That broke every place that assumed a
+   `fujitsu:` prefix or `devices[0]`: the button daemon's default-device fallback,
+   `mini.html`'s device picker, and `config.local.js`'s 300 dpi override (which silently
+   stopped matching — confirmed broken, resolution read back as the Epson's native 100
+   instead of 300 until fixed). All three now match by substring
+   (`id.includes('fujitsu')`) instead of prefix or position.
 
-So the `no` 150 ms later was never the pulse ending — it was the previous read consuming
-the latch. The sensor is a mailbox. Polling slowly loses nothing.
+**Fully verified end to end, autonomously** — a real physical press, with nothing manually
+triggered: `scanbd`'s own poll detected the sensor's 1→0 transition, fired
+`/etc/scanbd/scripts/scanbd-trigger.sh` on its own, which called the button daemon, which
+scanned through the broker, produced an OCR'd PDF, and delivered it over SMB — all while
+`scanbd` kept polling normally throughout and resumed cleanly afterward.
 
-The daemon now polls at a flat **1.5 s**, chosen for responsiveness rather than
-reliability; it could be far slower. A 90-sample run at 1/sec caused no wedging at all,
-against hours of flat-out polling that did.
-
-This also removes the need for `scanbd` — no SANE reconfiguration, no `net:` backend, no
-disruption to a working setup.
+`scanbd`'s script runs as user `saned` (`global.user` in `scanbd.conf`), and both `/root`
+and `/home/pi` are mode `0700` — `saned` can't traverse into either regardless of file
+permissions. The trigger script lives in `/etc/scanbd/scripts/`, `scanbd`'s own dedicated
+world-readable location, for exactly this reason — the identical class of bug already found
+once with the SMB credentials file.
 
 ### Paper guard
 
@@ -171,6 +201,4 @@ what makes a retry possible later instead of a lost scan.
 ## Known gaps vs the stock UI
 
 - No preview or crop-region selection (the expensive one)
-- No device selector — hardcodes `devices[0]`, fine while the S1500 is the only local
-  scanner, but the Epson WF-4830 at `192.168.113.15` also appears over eSCL and AirScan
-- No filters, brightness/contrast, or rename
+- No filters or brightness/contrast (rename exists, on the Files page)
