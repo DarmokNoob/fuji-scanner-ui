@@ -148,6 +148,16 @@
     });
   }
 
+  // Confirmed by hand on this S1500: "ADF Front"/"ADF Back" name which
+  // duplex sensor is used, not which way a page faces from the user's own
+  // perspective loading it - backwards from what you'd guess. See mini.html
+  // for the fuller comment.
+  function sourceHint(name) {
+    if (name === 'ADF Front') { return name + ' (load face down)'; }
+    if (name === 'ADF Back')  { return name + ' (load face up)'; }
+    return pretty(name);
+  }
+
   function api(base, path, opts) {
     return fetch(base + path, opts).then(function (r) {
       if (!r.ok) {
@@ -313,7 +323,10 @@
 
     var body = '';
     if (features['--source']) {
-      body += field('Source', 'src_' + pid, features['--source'].options, params.source);
+      var sourceOpts = features['--source'].options.map(function (o) {
+        return { value: o, text: sourceHint(o) };
+      });
+      body += field('Source', 'src_' + pid, sourceOpts, params.source);
     }
     if (features['--mode']) {
       body += field('Mode', 'mode_' + pid, features['--mode'].options, params.mode);

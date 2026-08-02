@@ -234,6 +234,18 @@
     });
   }
 
+  // Confirmed by hand on this S1500: "ADF Front"/"ADF Back" name which of the
+  // scanner's two duplex sensors is used, not which way a page faces from the
+  // user's own perspective loading it - and it's backwards from what you'd
+  // guess. Loading face-down feeds the Front sensor first; face-up feeds
+  // Back first. Worth spelling out in the dropdown rather than relying on
+  // remembering a counterintuitive hardware quirk.
+  function sourceHint(name) {
+    if (name === 'ADF Front') { return name + ' (load face down)'; }
+    if (name === 'ADF Back')  { return name + ' (load face up)'; }
+    return pretty(name);
+  }
+
   // Fetched error bodies are untrusted (nginx's own error pages, e.g. 502)
   // and must never be interpolated into innerHTML raw - doing so previously
   // rendered nginx's actual <h1>502 Bad Gateway</h1> markup as real DOM
@@ -340,7 +352,10 @@
   function buildControls() {
     var html = '';
     if (features['--source']) {
-      html += field('Source', 'f_source', features['--source'].options, features['--source'].default);
+      var sourceOpts = features['--source'].options.map(function (o) {
+        return { value: o, text: sourceHint(o) };
+      });
+      html += field('Source', 'f_source', sourceOpts, features['--source'].default);
     }
     if (features['--mode']) {
       html += field('Mode', 'f_mode', features['--mode'].options, features['--mode'].default);
