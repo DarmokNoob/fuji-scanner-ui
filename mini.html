@@ -212,6 +212,11 @@
   // Relative paths only - keeps this working behind any reverse-proxy prefix,
   // same convention the Vue app uses.
   var API = 'api/v1/';
+  // Proxied by nginx at /buttons/ -> the button daemon on 127.0.0.1:8081, so
+  // this works over HTTPS without a mixed-content block. Used only for the
+  // pre-scan paper check below - mini.html otherwise has no dependency on
+  // the button daemon at all and works fine if it's not running.
+  var BUTTONS = 'buttons/api/';
 
   // A scan is a background job on the scanner; the HTTP request is only a
   // fragile observer of it. Losing the request does not mean losing the scan.
@@ -548,34 +553,60 @@
     });
   }
 
+  // Best-effort only. If the button daemon is unreachable this resolves
+  // null ("unknown") and the scan proceeds anyway - mini.html doesn't
+  // depend on the daemon for its core job. This exists specifically to
+  // avoid the empty-ADF pipeline failure below: batch mode's failure text
+  // when scanimage has nothing to feed is an unfriendly ImageMagick error
+  // ("convert: no images defined"), not a clean "no paper" message, and it
+  // changes shape whenever the pipeline does. Checking first sidesteps
+  // needing to keep guessing at that text.
+  function checkPaperLoaded() {
+    return fetch(BUTTONS + 'sensors/refresh', { method: 'POST' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { return d && d.sensors ? d.sensors['page-loaded'] === true : null; })
+      .catch(function () { return null; });
+  }
+
   el('scan').addEventListener('click', function () {
     var btn = this;
     btn.disabled = true;
-    freshNames = [];
-    t0 = Date.now();
-    startTick('scanning…');
+    say('checking scanner…', 'busy');
 
-    fileNames().then(function (before) {
-      before = before || [];
-      return api('scan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify(buildRequest())
-      }).then(function () {
-        stopTick();
-        say('scan complete', 'ok');
-        return fileNames().then(function (now) {
-          freshNames = (now || []).filter(function (n) { return before.indexOf(n) === -1; });
-          return loadFiles();
+    checkPaperLoaded().then(function (loaded) {
+      if (loaded === false) {
+        btn.disabled = false;
+        say('no paper loaded - nothing scanned', 'err');
+        return;
+      }
+      // loaded === true, or null if the check itself couldn't be done -
+      // proceed either way rather than block on an unrelated service being down.
+      freshNames = [];
+      t0 = Date.now();
+      startTick('scanning…');
+
+      return fileNames().then(function (before) {
+        before = before || [];
+        return api('scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify(buildRequest())
+        }).then(function () {
+          stopTick();
+          say('scan complete', 'ok');
+          return fileNames().then(function (now) {
+            freshNames = (now || []).filter(function (n) { return before.indexOf(n) === -1; });
+            return loadFiles();
+          });
+        }).catch(function (e) {
+          if (isDropped(e)) { return watchForFile(before); }
+          stopTick();
+          say('scan failed: ' + e.message, 'err');
         });
-      }).catch(function (e) {
-        if (isDropped(e)) { return watchForFile(before); }
-        stopTick();
-        say('scan failed: ' + e.message, 'err');
+      }).then(function () {
+        btn.disabled = false;
+        t0 = 0;
       });
-    }).then(function () {
-      btn.disabled = false;
-      t0 = 0;
     });
   });
 

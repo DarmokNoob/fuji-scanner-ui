@@ -89,6 +89,7 @@ const warn = (...a) => console.warn(new Date().toISOString(), 'WARN', ...a);
 
 const state = {
   sensors: {},
+  sensorsCheckedAt: null,
   lastPress: 0,
   lastTrigger: null,
   scanning: false,
@@ -573,8 +574,43 @@ const server = http.createServer(async (req, res) => {
         triggers: state.triggers,
         errors: state.errors,
         lastTrigger: state.lastTrigger,
+        sensorsCheckedAt: state.sensorsCheckedAt,
         uptimeSec: Math.round((Date.now() - state.startedAt) / 1000)
       });
+    }
+
+    // POST api/sensors/refresh - on-demand sensor check, NOT continuous
+    // polling. state.sensors is otherwise permanently frozen at {} now that
+    // detection lives entirely in scanbd, not this daemon's own (retired)
+    // poll loop - see the "watching" comment above. A single read is safe;
+    // what actually wedged the scanner twice was doing this on a timer for
+    // hours, which is exactly why there's no setInterval calling this - it
+    // only ever runs when something explicitly asks.
+    //
+    // Used by: the Settings page's Refresh button, and mini.html's Scan
+    // button as a pre-check (see mini.html for why - the same empty-ADF
+    // pipeline failure this guards against for the button also happens
+    // scanning directly through scanservjs, which this daemon otherwise has
+    // no visibility into at all).
+    if (req.method === 'POST' && seg[1] === 'sensors' && seg[2] === 'refresh') {
+      if (state.scanning || scanimageRunning()) {
+        return send(res, 200, {
+          sensors: state.sensors, sensorsCheckedAt: state.sensorsCheckedAt, deviceBusy: true
+        });
+      }
+      try {
+        const deviceId = await resolveDevice({});
+        const sensors = await readSensors(deviceId);
+        state.sensors = sensors;
+        state.sensorsCheckedAt = Date.now();
+        return send(res, 200, { sensors, sensorsCheckedAt: state.sensorsCheckedAt, deviceBusy: false });
+      } catch (e) {
+        reapStaleSensorReads();
+        return send(res, 200, {
+          sensors: state.sensors, sensorsCheckedAt: state.sensorsCheckedAt,
+          deviceBusy: true, error: e.message
+        });
+      }
     }
 
     // GET api/system - Pi health for the UI's Health page. No SANE calls, so
@@ -650,6 +686,8 @@ const server = http.createServer(async (req, res) => {
         try {
           const deviceId = await resolveDevice(p);
           const sensors = await readSensors(deviceId);
+          state.sensors = sensors;
+          state.sensorsCheckedAt = Date.now();
           if (sensors['page-loaded'] !== true) {
             log(`test-fire on "${p.id}" skipped: no paper loaded`);
             return send(res, 200, { accepted: false, reason: 'no paper loaded' });

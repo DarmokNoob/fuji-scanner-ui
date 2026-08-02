@@ -181,6 +181,17 @@
 
   /* ---------------- daemon status ---------------- */
 
+  // Sensor values are a snapshot, not a live feed - see the big comment on
+  // the daemon's POST /api/sensors/refresh for why there's deliberately no
+  // background polling here. This just says how stale that snapshot is.
+  function ago(ms) {
+    if (!ms) { return 'never checked'; }
+    var s = Math.round((Date.now() - ms) / 1000);
+    if (s < 3) { return 'just now'; }
+    if (s < 60) { return s + 's ago'; }
+    return Math.round(s / 60) + 'm ago';
+  }
+
   function renderStatus(s) {
     if (!s.watching) {
       el('daemonStatus').innerHTML =
@@ -199,7 +210,9 @@
       '<div><span class="label">presses seen</span>' + (s.presses || 0) + '</div>' +
       '<div><span class="label">scans fired</span>' + (s.triggers || 0) + '</div>' +
       '<div><span class="label">errors</span>' + (s.errors || 0) + '</div>' +
-      '<div><span class="label">uptime</span>' + Math.round((s.uptimeSec || 0) / 60) + ' min</div>';
+      '<div><span class="label">uptime</span>' + Math.round((s.uptimeSec || 0) / 60) + ' min</div>' +
+      '<div style="grid-column:1/-1"><span class="label">sensors checked</span>' +
+        ago(s.sensorsCheckedAt) + '</div>';
   }
 
   function loadStatus() {
@@ -209,7 +222,20 @@
         el('daemonStatus').innerHTML = '<div class="empty">' + friendlyError(e) + '</div>';
       });
   }
-  el('refreshStatus').addEventListener('click', loadStatus);
+
+  // Refresh does a real, one-off hardware check - it used to just re-fetch
+  // the same permanently-empty cached state and silently do nothing, which
+  // is why paper/cover/awake never changed no matter what you did to the
+  // scanner or how many times you clicked it.
+  el('refreshStatus').addEventListener('click', function () {
+    el('refreshStatus').disabled = true;
+    api(BUTTONS, 'sensors/refresh', { method: 'POST' })
+      .then(loadStatus)
+      .catch(function (e) {
+        el('daemonStatus').innerHTML = '<div class="empty">' + friendlyError(e) + '</div>';
+      })
+      .then(function () { el('refreshStatus').disabled = false; });
+  });
 
   /* ---------------- SMB delivery ---------------- */
 
