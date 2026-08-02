@@ -91,6 +91,20 @@ module.exports = {
     // wrapper simply retries. Without this roughly 1 in 10 UI-initiated scans
     // would fail while the daemon is running.
     config.scanimage = '/usr/local/bin/scanimage-retry';
+
+    // scanservjs's own default (config.js: timeout: 600000, 10 minutes) closes
+    // the server-side HTTP socket if a scan runs longer than that - not a
+    // client-side setting, so nothing on our end can wait around it. A real
+    // 8-page OCR batch took 12.5 minutes on this hardware (previously
+    // benchmarked at ~30s for one page; large multi-page jobs are far slower
+    // than linear here, almost certainly memory pressure - this box has
+    // 426MB total and was down to ~25MB free with swap in active use during
+    // the run). The scan and SMB delivery completed successfully regardless;
+    // only the HTTP response back to the caller was lost, which the button
+    // daemon then reported as a false failure ("socket hang up"). Raised to
+    // 2 hours so a legitimately long batch gets a real completion response
+    // instead of a false failure at exactly 10 minutes.
+    config.timeout = 2 * 60 * 60 * 1000;
   },
 
   /**
