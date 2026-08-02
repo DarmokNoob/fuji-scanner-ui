@@ -88,6 +88,7 @@
     .card { padding: 11px; }
   }
 </style>
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+CjxyZWN0IHdpZHRoPSIzMiIgaGVpZ2h0PSIzMiIgcng9IjciIGZpbGw9IiNiNDI3MmIiLz4KPHJlY3QgeD0iOSIgeT0iNiIgd2lkdGg9IjE0IiBoZWlnaHQ9IjIwIiByeD0iMS41IiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iMiIvPgo8bGluZSB4MT0iMTIiIHkxPSIxMC41IiB4Mj0iMTgiIHkyPSIxMC41IiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iMS40IiBvcGFjaXR5PSIwLjciLz4KPGxpbmUgeDE9IjkiIHkxPSIxNyIgeDI9IjIzIiB5Mj0iMTciIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSIyLjYiLz4KPC9zdmc+Cg==">
 </head>
 <body>
 <script src="nav.js" data-active="settings"></script>
@@ -268,8 +269,10 @@
     return sizes;
   }
 
-  function currentPaperValue(p) {
-    var w = p.params.width, h = p.params.height;
+  // Takes the already-unwrapped params object (see profileCard's call site),
+  // not the profile/request wrapper - it has no further .params to unwrap.
+  function currentPaperValue(params) {
+    var w = params.width, h = params.height;
     var maxW = features['-x'] ? features['-x'].limits[1] : null;
     var maxH = features['-y'] ? features['-y'].limits[1] : null;
     if (maxW != null && Math.abs(w - maxW) < 0.5 && Math.abs(h - maxH) < 0.5) { return 'max'; }
