@@ -184,9 +184,9 @@
   function renderStatus(s) {
     if (!s.watching) {
       el('daemonStatus').innerHTML =
-        '<div class="empty">Button watching is currently disabled - the daemon wedged the ' +
-        'scanner twice under sustained polling and is off pending a redesign. Profile editing ' +
-        'and test-fire below still work; physical button presses are not detected right now.</div>';
+        '<div class="empty">scanbd (the service that detects the physical button) is not ' +
+        'running right now - physical presses will not be detected. Profile editing and ' +
+        'test-fire below still work regardless.</div>';
       return;
     }
     var sn = s.sensors || {};
@@ -407,7 +407,12 @@
     if (test) {
       showResult(test, 'firing test scan…', 'busy');
       api(BUTTONS, 'profiles/' + encodeURIComponent(test) + '/test', { method: 'POST' })
-        .then(function () {
+        .then(function (r) {
+          if (r && r.accepted === false) {
+            showResult(test, r.reason === 'no paper loaded'
+              ? 'no paper loaded - nothing fired' : (r.reason || 'not fired'), 'err');
+            return;
+          }
           var tries = 0;
           var poll = setInterval(function () {
             tries++;

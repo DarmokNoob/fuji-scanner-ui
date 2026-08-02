@@ -494,6 +494,14 @@ function cpuTempC() {
   }
 }
 
+function scanbdActive() {
+  return new Promise((resolve) => {
+    execFile('systemctl', ['is-active', 'scanbd'], { timeout: 3000 }, (err, stdout) => {
+      resolve(!err && stdout.trim() === 'active');
+    });
+  });
+}
+
 async function systemHealth() {
   const disk = await diskFree();
   return {
@@ -549,8 +557,15 @@ const server = http.createServer(async (req, res) => {
 
     // GET api/status
     if (req.method === 'GET' && seg[1] === 'status') {
+      // "watching" means "is button detection actually active" - it always
+      // meant that to the UI, even back when this daemon's own poll loop was
+      // the thing doing it. Detection now lives entirely in scanbd (see
+      // README's "Button daemon + scanbd" section for why), so this reports
+      // scanbd's real systemd state instead of CONFIG.watchButton, which is
+      // permanently false now and would otherwise show "disabled" forever
+      // even with a fully working physical button.
       return send(res, 200, {
-        watching: CONFIG.watchButton,
+        watching: await scanbdActive(),
         sensors: state.sensors,
         scanning: state.scanning,
         deviceBusy: state.deviceBusy,
@@ -616,6 +631,36 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && seg[1] === 'profiles' && seg[2] && seg[3] === 'test') {
       const p = readProfile(seg[2]);
       if (!p) { return send(res, 404, { error: 'not found' }); }
+
+      // requirePaper used to only be enforced by the old poll loop, which
+      // never runs anymore now that scanbd does detection - so it was
+      // completely unenforced here. And this endpoint IS the real button's
+      // production path too (scanbd's action script calls it directly), so
+      // an empty-ADF press was reaching the scan pipeline regardless.
+      //
+      // Checking the sensor up front, rather than pattern-matching whatever
+      // error text an empty scan eventually produces: that text isn't
+      // stable. batch mode's empty-ADF failure turned out to be completely
+      // different from the old single-shot one ("convert: no images
+      // defined" from an empty file list, not scanimage's own "out of
+      // documents") - a new pipeline can silently invalidate that matching
+      // again. Checking the actual sensor sidesteps needing to keep
+      // guessing at new failure text every time something upstream changes.
+      if (p.requirePaper !== false) {
+        try {
+          const deviceId = await resolveDevice(p);
+          const sensors = await readSensors(deviceId);
+          if (sensors['page-loaded'] !== true) {
+            log(`test-fire on "${p.id}" skipped: no paper loaded`);
+            return send(res, 200, { accepted: false, reason: 'no paper loaded' });
+          }
+        } catch (e) {
+          // Can't verify paper state (device busy, etc.) - don't block the
+          // trigger on a transient check failure, just proceed.
+          warn(`paper check before trigger failed, proceeding anyway: ${e.message}`);
+        }
+      }
+
       trigger(p, url.searchParams.get('why') || 'api:test');
       return send(res, 202, { accepted: true, profile: p.id });
     }

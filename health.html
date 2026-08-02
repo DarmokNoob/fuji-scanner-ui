@@ -187,8 +187,8 @@
         tile('Errors', s.errors || 0);
       if (!s.watching) {
         el('buttonStats').innerHTML +=
-          '<div class="empty" style="grid-column:1/-1">Polling is off pending a redesign - ' +
-          'see the Settings page for details. Profile editing still works.</div>';
+          '<div class="empty" style="grid-column:1/-1">scanbd is not running - the physical ' +
+          'button will not be detected. Profile editing and test-fire still work.</div>';
       }
     }).catch(function (e) {
       el('buttonStats').innerHTML = '<div class="empty">unavailable: ' + friendlyError(e) + '</div>';
