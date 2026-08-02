@@ -598,11 +598,16 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, saved);
     }
 
-    // POST api/profiles/:id/test - fire without touching the scanner
+    // POST api/profiles/:id/test[?why=...] - fires a real scan via this
+    // endpoint. Used both for the Settings page's manual "Test fire" button
+    // and, with ?why=hardware:scanbd, as the actual production path a real
+    // button press takes - scanbd's action script calls this exact URL.
+    // The `why` label is only for logging/status display; the trigger logic
+    // is identical either way.
     if (req.method === 'POST' && seg[1] === 'profiles' && seg[2] && seg[3] === 'test') {
       const p = readProfile(seg[2]);
       if (!p) { return send(res, 404, { error: 'not found' }); }
-      trigger(p, 'api:test');
+      trigger(p, url.searchParams.get('why') || 'api:test');
       return send(res, 202, { accepted: true, profile: p.id });
     }
 
