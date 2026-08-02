@@ -28,6 +28,15 @@
     },
     "filters": [],
     "pipeline": "@:pipeline.ocr | PDF (JPG | @:pipeline.high-quality)",
-    "batch": "none"
+
+    "//batch": [
+      "'none' runs scanimage without --batch, so it produces exactly one file",
+      "regardless of how many sheets are in the ADF - that's why only one page",
+      "came out of a full stack. 'auto' passes --batch <pattern>, which is what",
+      "actually tells scanimage to keep feeding until the ADF is empty. See",
+      "scanimage-command.js buildCommand(): only BATCH_AUTO (and the collate",
+      "variants) add that flag at all."
+    ],
+    "batch": "auto"
   }
 }
