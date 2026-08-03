@@ -499,8 +499,13 @@
     box.innerHTML = files.map(function (f) {
       var n = encodeURIComponent(f.name);
       var when = f.lastModified ? new Date(f.lastModified).toLocaleString() : '';
-      var isImg = /\.(jpe?g|png|tiff?)$/i.test(f.name);
-      var thumb = isImg
+      // scanservjs's own thumbnail endpoint (api.js readThumbnail()) rasterizes
+      // a real preview for anything except .zip - including PDF, via
+      // ImageMagick's `convert file.pdf[0] ...`. See files.html for the same
+      // fix - these are separate standalone pages, not a shared module, so
+      // the bug (and fix) exist independently in each.
+      var hasThumb = !/\.zip$/i.test(f.name);
+      var thumb = hasThumb
         ? '<img class="thumb" src="' + API + 'files/' + n + '/thumbnail" alt="" loading="lazy" data-view="' + f.name + '">'
         : '<img class="thumb" alt="" data-view="' + f.name + '">';
       return '<div class="file' + (freshNames.indexOf(f.name) > -1 ? ' fresh' : '') + '">' + thumb +
